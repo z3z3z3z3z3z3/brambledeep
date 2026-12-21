@@ -16,7 +16,7 @@ import {
   preloadAllModels,
 } from './modelLibrary';
 import { buildEnemy3D, buildPlayer3D, buildProp3D, EnemyVisual, PlayerRig, UNIT_SCALE } from './threeModels';
-import { getMonsterTextures, getWorldTextures } from './threeTextures';
+import { getMonsterTextures, getTerrainTextures, getWorldTextures } from './threeTextures';
 import {
   BombEntity,
   CropPlot,
@@ -87,7 +87,7 @@ const _color = new THREE.Color();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
-const _camOffset = new THREE.Vector3(0, 12.6, 9.8);
+const _camOffset = new THREE.Vector3(0, 11.4, 9.6);
 const _camLookTarget = new THREE.Vector3();
 const _whiteColor = new THREE.Color(0xffffff);
 
@@ -101,6 +101,24 @@ const sharedDiscGeo = new THREE.CircleGeometry(1.0, 28);
 const sharedParticleBox = new THREE.BoxGeometry(1, 1, 1);
 const sharedArrowGeo = new THREE.ConeGeometry(0.08, 0.65, 6);
 sharedArrowGeo.rotateX(Math.PI / 2);
+
+function makeJaggedRockGeo(): THREE.BufferGeometry {
+  const geo = new THREE.DodecahedronGeometry(0.55, 1);
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const n =
+      Math.sin(v.x * 7.3 + 0.9) * Math.cos(v.y * 6.1 - 0.5) * 0.22 +
+      Math.cos(v.z * 8.4 + v.x * 3.7) * 0.16;
+    v.multiplyScalar(1 + n);
+    if (v.y < 0) v.y *= 0.68;
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const sharedCavernRockGeo = makeJaggedRockGeo();
 
 function makeRadialHaloTexture(): THREE.CanvasTexture {
   const sz = 128;
@@ -200,11 +218,11 @@ function makeFloorBumpTexture(style: 'GRASS' | 'STONE' | 'DIRT' | 'WOOD' | 'SOIL
 const CINEMATIC_GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.34 },
-    uSaturation: { value: 1.12 },
-    uContrast: { value: 1.07 },
-    uShadowTint: { value: new THREE.Color(0x161224) },
-    uHighlightTint: { value: new THREE.Color(0xfff1dc) },
+    uVignette: { value: 0.46 },
+    uSaturation: { value: 0.88 },
+    uContrast: { value: 1.14 },
+    uShadowTint: { value: new THREE.Color(0x0c1016) },
+    uHighlightTint: { value: new THREE.Color(0xffe6c7) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -615,6 +633,7 @@ export class ThreeWorldRenderer {
   private grassTuftSeeds: Array<{ x: number; z: number; s: number; p: number }> = [];
   private bossSigilRing: THREE.Mesh | null = null;
   private abyssBorderMat: THREE.MeshBasicMaterial | null = null;
+  private basePlayerLightIntensity = 4.2;
 
   constructor(mount: HTMLDivElement) {
     this.mount = mount;
@@ -631,7 +650,7 @@ export class ThreeWorldRenderer {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
@@ -645,23 +664,24 @@ export class ThreeWorldRenderer {
     mount.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xc9d8c8);
-    this.scene.fog = new THREE.FogExp2(0xc9d8c8, 0.011);
+    this.scene.background = new THREE.Color(0x222930);
+    this.scene.fog = new THREE.FogExp2(0x222930, 0.022);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.32;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.4, 140);
-    this.camera.position.set(0, 12.6, 9.8);
+    this.camera.position.set(0, 11.4, 9.6);
     this.camera.lookAt(0, 0, 0);
 
-    // Warm/cool directional + hemisphere lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x9ed2f2, 0x5c4a2e, 0.88);
+    // Moody dusk/subterranean lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0x6b8296, 0x241d15, 0.48);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.55);
+    this.keyLight = new THREE.DirectionalLight(0xffcfa3, 0.86);
     this.keyLight.position.set(12, 22, 10);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(2048, 2048);
@@ -677,20 +697,20 @@ export class ThreeWorldRenderer {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    // Dramatic Hades-style saturated back-rim light separating silhouettes from dark floors
-    this.rimLight = new THREE.DirectionalLight(0x8ae8ff, 1.15);
+    // Subtle cool moonlight/back-rim separation without washing out darkness
+    this.rimLight = new THREE.DirectionalLight(0x5c7c96, 0.55);
     this.rimLight.position.set(-10, 11, -14);
     this.scene.add(this.rimLight);
 
-    // Dynamic player lantern light (bright in dungeons, soft warm rim outdoors)
-    this.playerLight = new THREE.PointLight(0xffcb78, 0.6, 11.5, 1.55);
+    // Dynamic player oil lantern light (primary atmospheric light source underground)
+    this.playerLight = new THREE.PointLight(0xffb866, 1.25, 13.5, 1.55);
     this.playerLight.position.set(0, 1.9, 0);
     this.scene.add(this.playerLight);
 
-    // Pre-allocate small pool of sconce lights for dungeons
-    const maxSconces = this.isSoftwareGl ? 2 : 5;
+    // Pre-allocate small pool of flickering iron sconce/torch lights for dungeons
+    const maxSconces = this.isSoftwareGl ? 2 : 6;
     for (let i = 0; i < maxSconces; i++) {
-      const pl = new THREE.PointLight(0xff9f45, 0, 10.5, 1.7);
+      const pl = new THREE.PointLight(0xff9438, 0, 11.4, 1.65);
       pl.visible = false;
       this.scene.add(pl);
       this.sconceLights.push(pl);
@@ -709,9 +729,9 @@ export class ThreeWorldRenderer {
     this.particlesMesh.frustumCulled = false;
     this.scene.add(this.particlesMesh);
 
-    // Instanced ambient floating motes (embers / frost shards / spores / pollen)
-    const mMat = new THREE.MeshBasicMaterial({ color: 0xffc86b, transparent: true, opacity: 0.78 });
-    this.moteMesh = new THREE.InstancedMesh(sharedDropGemGeo, mMat, ThreeWorldRenderer.MAX_MOTES);
+    // Instanced subtle cavern dust & drifting ash motes
+    const mMat = new THREE.MeshBasicMaterial({ color: 0xb5a282, transparent: true, opacity: 0.42 });
+    this.moteMesh = new THREE.InstancedMesh(sharedParticleBox, mMat, ThreeWorldRenderer.MAX_MOTES);
     this.moteMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.moteMesh.frustumCulled = false;
     for (let i = 0; i < ThreeWorldRenderer.MAX_MOTES; i++) {
@@ -750,7 +770,7 @@ export class ThreeWorldRenderer {
       map: this.haloTex,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.3,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -828,11 +848,11 @@ export class ThreeWorldRenderer {
     this.contactShadowMesh.frustumCulled = false;
     this.scene.add(this.contactShadowMesh);
 
-    // Selective HDR Bloom + Cinematic Color Grading post-processing on hardware WebGL
+    // Subtle restrained HDR Bloom + Gritty Filmic Color Grading on hardware WebGL
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.4, 0.45, 0.84);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.34, 0.9);
       this.composer.addPass(this.bloomPass);
       this.gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
       this.composer.addPass(this.gradePass);
@@ -919,105 +939,118 @@ export class ThreeWorldRenderer {
     const rows = tiles.length;
     const cols = tiles[0].length;
 
-    // High-contrast Hades-inspired warm-key + saturated-rim lighting mood per biome
+    // Gloomy, atmospheric dark-fantasy lighting & deep fog per biome
     const moteMat = this.moteMesh.material as THREE.MeshBasicMaterial;
+    const terrainTex = getTerrainTextures();
+    const worldTex = getWorldTextures();
+
     if (!inDungeon) {
-      const sky = 0xb9d9cf;
+      // Overcast twilight / misty dusk in the mining camp
+      const sky = 0x222930;
       this.scene.background = new THREE.Color(sky);
-      this.scene.fog = new THREE.FogExp2(sky, 0.013);
-      this.hemiLight.color.setHex(0xafe0ff);
-      this.hemiLight.groundColor.setHex(0x6e522e);
-      this.hemiLight.intensity = 0.85;
-      this.keyLight.color.setHex(0xfff0cc);
-      this.keyLight.intensity = 1.65;
-      this.rimLight.color.setHex(0x8be2ff);
-      this.rimLight.intensity = 0.85;
-      this.renderer.toneMappingExposure = 1.12;
-      this.playerLight.intensity = 0.35;
-      moteMat.color.setHex(0xffe98a);
+      this.scene.fog = new THREE.FogExp2(sky, 0.022);
+      this.scene.environmentIntensity = 0.34;
+      this.hemiLight.color.setHex(0x6d8496);
+      this.hemiLight.groundColor.setHex(0x211b14);
+      this.hemiLight.intensity = 0.48;
+      this.keyLight.color.setHex(0xffcfa3);
+      this.keyLight.intensity = 0.86;
+      this.rimLight.color.setHex(0x5b7a94);
+      this.rimLight.intensity = 0.52;
+      this.renderer.toneMappingExposure = 0.96;
+      this.playerLight.color.setHex(0xffb866);
+      this.basePlayerLightIntensity = 1.25;
+      this.playerLight.intensity = 1.25;
+      moteMat.color.setHex(0xb8a878);
     } else if (biome.id === 'FROST_CAVERN') {
-      const fogCol = 0x101d2e;
+      const fogCol = 0x070d14;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.FogExp2(fogCol, 0.025);
-      this.hemiLight.color.setHex(0x6fc8f7);
-      this.hemiLight.groundColor.setHex(0x162438);
-      this.hemiLight.intensity = 0.65;
-      this.keyLight.color.setHex(0xdcf5ff);
-      this.keyLight.intensity = 1.08;
-      this.rimLight.color.setHex(0x3ad5ff);
-      this.rimLight.intensity = 1.65;
-      this.renderer.toneMappingExposure = 1.2;
-      this.playerLight.color.setHex(0xc2f0ff);
-      this.playerLight.intensity = 2.9;
-      moteMat.color.setHex(0x9beeff);
+      this.scene.fog = new THREE.FogExp2(fogCol, 0.036);
+      this.scene.environmentIntensity = 0.16;
+      this.hemiLight.color.setHex(0x3e6885);
+      this.hemiLight.groundColor.setHex(0x0b121c);
+      this.hemiLight.intensity = 0.24;
+      this.keyLight.color.setHex(0x9bc4db);
+      this.keyLight.intensity = 0.44;
+      this.rimLight.color.setHex(0x3282b0);
+      this.rimLight.intensity = 0.62;
+      this.renderer.toneMappingExposure = 0.92;
+      this.playerLight.color.setHex(0x9fe0ff);
+      this.basePlayerLightIntensity = 4.2;
+      this.playerLight.intensity = 4.2;
+      moteMat.color.setHex(0x7fb4cc);
     } else if (biome.id === 'EMBER_CORE') {
-      const fogCol = 0x1f0a09;
+      const fogCol = 0x110706;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.FogExp2(fogCol, 0.024);
-      this.hemiLight.color.setHex(0xff9f73);
-      this.hemiLight.groundColor.setHex(0x2b0f0a);
-      this.hemiLight.intensity = 0.62;
-      this.keyLight.color.setHex(0xffd2a6);
-      this.keyLight.intensity = 1.05;
-      this.rimLight.color.setHex(0xff6b24);
-      this.rimLight.intensity = 1.85;
-      this.renderer.toneMappingExposure = 1.22;
-      this.playerLight.color.setHex(0xffbd75);
-      this.playerLight.intensity = 3.1;
-      moteMat.color.setHex(0xff9933);
+      this.scene.fog = new THREE.FogExp2(fogCol, 0.035);
+      this.scene.environmentIntensity = 0.16;
+      this.hemiLight.color.setHex(0x8f4d36);
+      this.hemiLight.groundColor.setHex(0x170805);
+      this.hemiLight.intensity = 0.24;
+      this.keyLight.color.setHex(0xffad78);
+      this.keyLight.intensity = 0.42;
+      this.rimLight.color.setHex(0xc4481c);
+      this.rimLight.intensity = 0.68;
+      this.renderer.toneMappingExposure = 0.92;
+      this.playerLight.color.setHex(0xffa959);
+      this.basePlayerLightIntensity = 4.4;
+      this.playerLight.intensity = 4.4;
+      moteMat.color.setHex(0xd47135);
     } else {
-      // Mossy Mines
-      const fogCol = 0x161210;
+      // Mossy Mines — damp dark slate, oil-lantern contrast, deep fog
+      const fogCol = 0x080706;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.FogExp2(fogCol, 0.025);
-      this.hemiLight.color.setHex(0x88d4a0);
-      this.hemiLight.groundColor.setHex(0x2e2118);
-      this.hemiLight.intensity = 0.64;
-      this.keyLight.color.setHex(0xffe5b8);
-      this.keyLight.intensity = 1.05;
-      this.rimLight.color.setHex(0x63f2a4);
-      this.rimLight.intensity = 1.35;
-      this.renderer.toneMappingExposure = 1.22;
-      this.playerLight.color.setHex(0xffd282);
-      this.playerLight.intensity = 3.0;
-      moteMat.color.setHex(0xb8ff85);
+      this.scene.fog = new THREE.FogExp2(fogCol, 0.037);
+      this.scene.environmentIntensity = 0.15;
+      this.hemiLight.color.setHex(0x4d664a);
+      this.hemiLight.groundColor.setHex(0x120f0c);
+      this.hemiLight.intensity = 0.22;
+      this.keyLight.color.setHex(0xe8cba2);
+      this.keyLight.intensity = 0.39;
+      this.rimLight.color.setHex(0x457554);
+      this.rimLight.intensity = 0.52;
+      this.renderer.toneMappingExposure = 0.91;
+      this.playerLight.color.setHex(0xffb45c);
+      this.basePlayerLightIntensity = 4.5;
+      this.playerLight.intensity = 4.5;
+      moteMat.color.setHex(0x9e8c6a);
     }
 
-    // Sync cinematic color grading mood to active biome
+    // Filmic desaturated color grading per biome
     if (this.gradePass) {
       if (!inDungeon) {
-        this.gradePass.uniforms.uVignette.value = 0.2;
-        this.gradePass.uniforms.uSaturation.value = 1.14;
-        this.gradePass.uniforms.uContrast.value = 1.05;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x1f3622);
-        this.gradePass.uniforms.uHighlightTint.value.setHex(0xfff1d4);
+        this.gradePass.uniforms.uVignette.value = 0.36;
+        this.gradePass.uniforms.uSaturation.value = 0.88;
+        this.gradePass.uniforms.uContrast.value = 1.1;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x101720);
+        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffe4c4);
       } else if (biome.id === 'FROST_CAVERN') {
-        this.gradePass.uniforms.uVignette.value = 0.42;
-        this.gradePass.uniforms.uSaturation.value = 1.16;
-        this.gradePass.uniforms.uContrast.value = 1.09;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x0c2444);
-        this.gradePass.uniforms.uHighlightTint.value.setHex(0xd4f7ff);
+        this.gradePass.uniforms.uVignette.value = 0.5;
+        this.gradePass.uniforms.uSaturation.value = 0.84;
+        this.gradePass.uniforms.uContrast.value = 1.15;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x091624);
+        this.gradePass.uniforms.uHighlightTint.value.setHex(0xd4eefc);
       } else if (biome.id === 'EMBER_CORE') {
-        this.gradePass.uniforms.uVignette.value = 0.44;
-        this.gradePass.uniforms.uSaturation.value = 1.2;
-        this.gradePass.uniforms.uContrast.value = 1.12;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x360d0a);
-        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffd2a6);
+        this.gradePass.uniforms.uVignette.value = 0.52;
+        this.gradePass.uniforms.uSaturation.value = 0.88;
+        this.gradePass.uniforms.uContrast.value = 1.16;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x220a07);
+        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffcfa3);
       } else {
-        this.gradePass.uniforms.uVignette.value = 0.38;
-        this.gradePass.uniforms.uSaturation.value = 1.15;
-        this.gradePass.uniforms.uContrast.value = 1.08;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x14261a);
-        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffeec8);
+        this.gradePass.uniforms.uVignette.value = 0.52;
+        this.gradePass.uniforms.uSaturation.value = 0.84;
+        this.gradePass.uniforms.uContrast.value = 1.16;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x0c1410);
+        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffe4bc);
       }
     }
 
-    // Extended ground apron beyond the playable area (eliminates floating diorama cut-off)
+    // Extended ground apron beyond the playable area
     if (!inDungeon) {
-      const outerTex = makeProceduralTileTexture('#49783b', '#3e6a32', '#689e4e', 'GRASS', this.maxAnisotropy, 11);
+      const outerTex = makeProceduralTileTexture('#273b21', '#1f301a', '#364d2b', 'GRASS', this.maxAnisotropy, 11);
       outerTex.repeat.set(36, 36);
       this.terrainTextures.push(outerTex);
-      const outerMat = new THREE.MeshStandardMaterial({ map: outerTex, roughness: 0.94, metalness: 0.0 });
+      const outerMat = new THREE.MeshStandardMaterial({ map: outerTex, roughness: 0.96, metalness: 0.0 });
       const outerGeo = new THREE.PlaneGeometry(140, 140);
       const outerMesh = new THREE.Mesh(outerGeo, outerMat);
       outerMesh.rotation.x = -Math.PI / 2;
@@ -1027,7 +1060,7 @@ export class ThreeWorldRenderer {
       outerMesh.userData.disposeMat = true;
       this.mapGroup.add(outerMesh);
     } else {
-      const apronMat = new THREE.MeshStandardMaterial({ color: biome.wallTop, roughness: 0.98, metalness: 0.0 });
+      const apronMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.99, metalness: 0.0 });
       const apronGeo = new THREE.PlaneGeometry(140, 140);
       const apronMesh = new THREE.Mesh(apronGeo, apronMat);
       apronMesh.rotation.x = -Math.PI / 2;
@@ -1046,12 +1079,34 @@ export class ThreeWorldRenderer {
       SOIL: [],
       WATER: [],
       WALL: [],
+      SOLID_VOID: [],
+    };
+
+    const isWalkableFloor = (tx: number, ty: number): boolean => {
+      if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) return false;
+      const t = tiles[ty][tx];
+      return t === 'FLOOR' || t === 'FLOOR_ALT' || t === 'DIRT_PATH' || t === 'BRIDGE' || t === 'FLOOR_WOOD';
     };
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const t = tiles[r][c];
-        if (t === 'VOID') continue;
+        if (t === 'VOID') {
+          if (inDungeon) {
+            // Fill nearby void pockets with solid mountain rock mass so mines feel excavated underground
+            let nearTunnel = false;
+            for (let dy = -3; dy <= 3 && !nearTunnel; dy++) {
+              for (let dx = -3; dx <= 3; dx++) {
+                if (isWalkableFloor(c + dx, r + dy)) {
+                  nearTunnel = true;
+                  break;
+                }
+              }
+            }
+            if (nearTunnel) buckets.SOLID_VOID.push({ c, r });
+          }
+          continue;
+        }
         if (t === 'WALL' || t === 'WALL_TOP') {
           buckets.WALL.push({ c, r });
         } else if (t === 'GRASS' || t === 'GRASS_ALT') {
@@ -1077,6 +1132,12 @@ export class ThreeWorldRenderer {
       style: 'GRASS' | 'STONE' | 'DIRT' | 'WOOD' | 'SOIL' | 'WATER',
       yOffset = 0,
       isWater = false,
+      pbrOverride?: {
+        normalMap?: THREE.CanvasTexture;
+        roughnessMap?: THREE.CanvasTexture;
+        normalScale?: number;
+        metalness?: number;
+      },
     ) => {
       if (list.length === 0) return;
       const geo = isWater ? new THREE.PlaneGeometry(1.02, 1.02) : new THREE.BoxGeometry(1.0, 0.12, 1.0);
@@ -1086,6 +1147,16 @@ export class ThreeWorldRenderer {
         const wMat = makeWaterShaderMaterial();
         this.waterShaderMat = wMat;
         mat = wMat;
+      } else if (pbrOverride?.normalMap) {
+        const nS = pbrOverride.normalScale ?? 1.25;
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          normalMap: pbrOverride.normalMap,
+          normalScale: new THREE.Vector2(nS, nS),
+          roughnessMap: pbrOverride.roughnessMap,
+          roughness,
+          metalness: pbrOverride.metalness ?? 0.03,
+        });
       } else {
         const bump = makeFloorBumpTexture(style as 'GRASS' | 'STONE' | 'DIRT' | 'WOOD' | 'SOIL', this.maxAnisotropy);
         this.terrainTextures.push(bump);
@@ -1094,7 +1165,7 @@ export class ThreeWorldRenderer {
           bumpMap: bump,
           bumpScale: style === 'STONE' ? 0.055 : style === 'WOOD' ? 0.045 : 0.035,
           roughness,
-          metalness: style === 'STONE' && biome.id === 'FROST_CAVERN' ? 0.12 : 0.02,
+          metalness: style === 'STONE' && biome.id === 'FROST_CAVERN' ? 0.08 : 0.02,
         });
       }
       const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -1102,12 +1173,12 @@ export class ThreeWorldRenderer {
       inst.userData.disposeGeo = true;
       inst.userData.disposeMat = true;
       list.forEach(({ c, r }, i) => {
-        const jitterY = isWater ? 0 : (((c * 19 + r * 37) % 11) - 5) * 0.0025;
+        const jitterY = isWater ? 0 : (((c * 19 + r * 37) % 11) - 5) * 0.0022;
         _mat4.makeTranslation(c + 0.5, isWater ? yOffset : yOffset - 0.06 + jitterY, r + 0.5);
         inst.setMatrixAt(i, _mat4);
         if (!isWater) {
-          // Subtle organic per-tile tint variation breaks up checkerboard repetition
-          const v = 0.91 + (((c * 43 + r * 29) % 17) / 17) * 0.17;
+          // Organic tonal grime variation across adjacent stone/earth tiles
+          const v = 0.84 + (((c * 43 + r * 29) % 17) / 17) * 0.24;
           _color.setRGB(v, v * (style === 'GRASS' ? 1.02 : 1.0), v);
           inst.setColorAt(i, _color);
         }
@@ -1121,44 +1192,57 @@ export class ThreeWorldRenderer {
     };
 
     if (buckets.GRASS.length) {
-      const tex = makeProceduralTileTexture('#548a41', '#477836', '#7cb359', 'GRASS', this.maxAnisotropy, 1);
-      this.terrainTextures.push(tex);
-      addInstancedFloor(buckets.GRASS, tex, 0.9, 'GRASS');
+      addInstancedFloor(buckets.GRASS, terrainTex.campGrass.map, 0.95, 'GRASS', 0, false, {
+        normalMap: terrainTex.campGrass.normalMap,
+        normalScale: 1.05,
+      });
     }
     if (buckets.STONE.length) {
-      const tex = makeProceduralTileTexture(
-        biome.floorA,
-        biome.floorB,
-        biome.floorSpeck,
-        'STONE',
-        this.maxAnisotropy,
-        inDungeon ? 5 : 2,
-      );
-      this.terrainTextures.push(tex);
-      addInstancedFloor(buckets.STONE, tex, biome.id === 'FROST_CAVERN' ? 0.42 : 0.84, 'STONE');
+      if (inDungeon) {
+        const mineFloorSet =
+          biome.id === 'FROST_CAVERN'
+            ? terrainTex.mineFloorFrost
+            : biome.id === 'EMBER_CORE'
+            ? terrainTex.mineFloorEmber
+            : terrainTex.mineFloorMoss;
+        addInstancedFloor(buckets.STONE, mineFloorSet.map, biome.id === 'FROST_CAVERN' ? 0.68 : 0.94, 'STONE', 0, false, {
+          normalMap: mineFloorSet.normalMap,
+          roughnessMap: mineFloorSet.roughnessMap,
+          normalScale: 1.45,
+          metalness: biome.id === 'FROST_CAVERN' ? 0.08 : 0.04,
+        });
+      } else {
+        const cobbleTex = worldTex.cobble;
+        addInstancedFloor(buckets.STONE, cobbleTex.map, 0.9, 'STONE', 0, false, {
+          normalMap: cobbleTex.normalMap,
+          normalScale: 1.15,
+        });
+      }
     }
     if (buckets.DIRT.length) {
-      const tex = makeProceduralTileTexture('#9e7a4e', '#87633b', '#bfa074', 'DIRT', this.maxAnisotropy, 3);
-      this.terrainTextures.push(tex);
-      addInstancedFloor(buckets.DIRT, tex, 0.94, 'DIRT', 0.01);
+      addInstancedFloor(buckets.DIRT, terrainTex.campDirt.map, 0.96, 'DIRT', 0.01, false, {
+        normalMap: terrainTex.campDirt.normalMap,
+        normalScale: 1.15,
+      });
     }
     if (buckets.SOIL.length) {
-      const tex = makeProceduralTileTexture('#5e3d21', '#4a2e16', '#755030', 'SOIL', this.maxAnisotropy, 4);
+      const tex = makeProceduralTileTexture('#402916', '#331f0f', '#543820', 'SOIL', this.maxAnisotropy, 4);
       this.terrainTextures.push(tex);
-      addInstancedFloor(buckets.SOIL, tex, 0.96, 'SOIL', 0.02);
+      addInstancedFloor(buckets.SOIL, tex, 0.97, 'SOIL', 0.02);
     }
     if (buckets.WOOD.length) {
-      const tex = makeProceduralTileTexture('#916036', '#7a4d28', '#523117', 'WOOD', this.maxAnisotropy, 6);
-      this.terrainTextures.push(tex);
-      addInstancedFloor(buckets.WOOD, tex, 0.78, 'WOOD', 0.03);
+      addInstancedFloor(buckets.WOOD, worldTex.mineTimber.map, 0.86, 'WOOD', 0.03, false, {
+        normalMap: worldTex.mineTimber.normalMap,
+        normalScale: 1.1,
+      });
     }
     if (buckets.WATER.length) {
-      const tex = makeProceduralTileTexture('#2e82ba', '#236a9c', '#74c7eb', 'WATER', this.maxAnisotropy, 7);
+      const tex = makeProceduralTileTexture('#1e4f6e', '#163b54', '#3b7ea1', 'WATER', this.maxAnisotropy, 7);
       this.terrainTextures.push(tex);
       addInstancedFloor(buckets.WATER, tex, 0.14, 'WATER', -0.05, true);
     }
 
-    // Scattered organic ground clutter: swaying grass tufts outdoors; rubble pebbles & glowing crystals/fungi underground
+    // Scattered organic ground clutter: muted wild grass outdoors; dark rock scree & puddles underground
     if (!inDungeon && buckets.GRASS.length > 0) {
       const tuftCoords: Array<{ x: number; z: number; s: number; p: number }> = [];
       for (const { c, r } of buckets.GRASS) {
@@ -1166,15 +1250,15 @@ export class ThreeWorldRenderer {
           tuftCoords.push({
             x: c + 0.25 + ((c * 7 + r * 13) % 10) * 0.05,
             z: r + 0.25 + ((c * 11 + r * 5) % 10) * 0.05,
-            s: 0.75 + ((c + r) % 4) * 0.16,
+            s: 0.72 + ((c + r) % 4) * 0.14,
             p: c * 0.7 + r * 1.1,
           });
         }
       }
       if (tuftCoords.length > 0) {
-        const tg = new THREE.ConeGeometry(0.11, 0.34, 4);
-        tg.translate(0, 0.17, 0);
-        const tm = new THREE.MeshStandardMaterial({ color: 0x62a840, roughness: 0.85, metalness: 0 });
+        const tg = new THREE.ConeGeometry(0.1, 0.32, 4);
+        tg.translate(0, 0.16, 0);
+        const tm = new THREE.MeshStandardMaterial({ color: 0x3b522c, roughness: 0.92, metalness: 0 });
         const tInst = new THREE.InstancedMesh(tg, tm, tuftCoords.length);
         tInst.userData.disposeGeo = true;
         tInst.userData.disposeMat = true;
@@ -1184,7 +1268,7 @@ export class ThreeWorldRenderer {
           _scaleVec.set(tc.s, tc.s, tc.s);
           _mat4.compose(_vec3b, _quat, _scaleVec);
           tInst.setMatrixAt(i, _mat4);
-          _color.setHex(i % 5 === 0 ? 0xffe46b : i % 7 === 0 ? 0xff8a7a : 0x76c24f);
+          _color.setHex(i % 6 === 0 ? 0x5c5335 : i % 8 === 0 ? 0x4c6138 : 0x3a522c);
           tInst.setColorAt(i, _color);
         });
         tInst.instanceMatrix.needsUpdate = true;
@@ -1194,51 +1278,90 @@ export class ThreeWorldRenderer {
         this.mapGroup.add(tInst);
       }
     } else if (inDungeon && buckets.STONE.length > 0) {
-      const pebbleList = buckets.STONE.filter(({ c, r }) => (c * 23 + r * 41) % 7 === 0);
-      if (pebbleList.length > 0) {
-        const pGeo = new THREE.DodecahedronGeometry(0.11, 0);
-        const pMat = new THREE.MeshStandardMaterial({
-          color: biome.id === 'FROST_CAVERN' ? 0x7adfff : biome.id === 'EMBER_CORE' ? 0xff6b26 : 0x8eff6b,
-          emissive: biome.id === 'FROST_CAVERN' ? 0x2ba8d6 : biome.id === 'EMBER_CORE' ? 0xd93f00 : 0x2d8a32,
-          emissiveIntensity: 0.72,
-          roughness: biome.id === 'FROST_CAVERN' ? 0.18 : 0.75,
+      // Matte fractured rock scree & fallen mine rubble (replaces glowing arcade stones)
+      const screeList = buckets.STONE.filter(({ c, r }) => (c * 23 + r * 41) % 6 === 0);
+      if (screeList.length > 0) {
+        const screeMat = new THREE.MeshStandardMaterial({
+          color: biome.id === 'FROST_CAVERN' ? 0x303f4d : biome.id === 'EMBER_CORE' ? 0x38231e : 0x383430,
+          roughness: 0.94,
+          metalness: 0.04,
         });
-        const pInst = new THREE.InstancedMesh(pGeo, pMat, pebbleList.length);
-        pInst.userData.disposeGeo = true;
+        const pInst = new THREE.InstancedMesh(sharedCavernRockGeo, screeMat, screeList.length);
+        pInst.receiveShadow = true;
         pInst.userData.disposeMat = true;
-        pebbleList.forEach(({ c, r }, i) => {
-          const sx = 0.65 + ((c * 3 + r * 5) % 5) * 0.18;
-          _vec3b.set(c + 0.2 + ((c * 13) % 6) * 0.1, 0.04, r + 0.2 + ((r * 17) % 6) * 0.1);
-          _quat.setFromEuler(_euler.set(c * 0.4, r * 0.8, 0));
-          _scaleVec.set(sx, sx * 0.65, sx);
+        screeList.forEach(({ c, r }, i) => {
+          const sx = 0.14 + ((c * 3 + r * 5) % 5) * 0.04;
+          const nearWall = !isWalkableFloor(c - 1, r) || !isWalkableFloor(c + 1, r) || !isWalkableFloor(c, r - 1) || !isWalkableFloor(c, r + 1);
+          const offX = nearWall ? 0.18 + ((c * 13) % 5) * 0.12 : 0.22 + ((c * 13) % 6) * 0.1;
+          const offZ = nearWall ? 0.18 + ((r * 17) % 5) * 0.12 : 0.22 + ((r * 17) % 6) * 0.1;
+          _vec3b.set(c + offX, sx * 0.3, r + offZ);
+          _quat.setFromEuler(_euler.set(c * 0.5, r * 1.1, (c + r) * 0.3));
+          _scaleVec.set(sx, sx * 0.58, sx * 0.9);
           _mat4.compose(_vec3b, _quat, _scaleVec);
           pInst.setMatrixAt(i, _mat4);
         });
         pInst.instanceMatrix.needsUpdate = true;
         this.mapGroup.add(pInst);
       }
+
+      // Damp dark reflective cave puddles in low pockets (glisten under warm lantern light)
+      const puddleList = buckets.STONE.filter(
+        ({ c, r }) =>
+          (c * 37 + r * 53) % 19 === 0 &&
+          isWalkableFloor(c - 1, r) &&
+          isWalkableFloor(c + 1, r) &&
+          isWalkableFloor(c, r - 1) &&
+          isWalkableFloor(c, r + 1),
+      );
+      if (puddleList.length > 0) {
+        const pudGeo = new THREE.CircleGeometry(0.42, 16);
+        pudGeo.rotateX(-Math.PI / 2);
+        const pudMat = new THREE.MeshStandardMaterial({
+          color: biome.id === 'EMBER_CORE' ? 0x26120c : 0x0b1116,
+          roughness: 0.06,
+          metalness: 0.22,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+        const pudInst = new THREE.InstancedMesh(pudGeo, pudMat, puddleList.length);
+        pudInst.receiveShadow = true;
+        pudInst.userData.disposeGeo = true;
+        pudInst.userData.disposeMat = true;
+        puddleList.forEach(({ c, r }, i) => {
+          const sx = 0.72 + ((c * 7 + r * 3) % 5) * 0.16;
+          const sz = 0.68 + ((c * 5 + r * 11) % 5) * 0.16;
+          _vec3b.set(c + 0.5, 0.008, r + 0.5);
+          _quat.setFromEuler(_euler.set(0, (c + r) * 0.9, 0));
+          _scaleVec.set(sx, 1, sz);
+          _mat4.compose(_vec3b, _quat, _scaleVec);
+          pudInst.setMatrixAt(i, _mat4);
+        });
+        pudInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(pudInst);
+      }
     }
 
-    // Thick 3D dungeon/cliff walls with bump-mapped masonry & chamfered bevel cap
+    // Thick rough-hewn cavern walls + jagged rock buttresses + unexcavated mountain rock ceiling
     if (buckets.WALL.length) {
-      const wallHeight = inDungeon ? 1.56 : 1.15;
-      const wallTex = makeProceduralTileTexture(
-        biome.wallFace,
-        biome.wallEdge,
-        biome.wallCrack,
-        'WALL',
-        this.maxAnisotropy,
-        8,
-      );
-      const wallBump = makeWallBumpTexture(this.maxAnisotropy);
-      this.terrainTextures.push(wallTex, wallBump);
+      const wallHeight = inDungeon ? 1.72 : 1.15;
+      const wallTexSet = inDungeon
+        ? biome.id === 'FROST_CAVERN'
+          ? terrainTex.mineWallFrost
+          : biome.id === 'EMBER_CORE'
+          ? terrainTex.mineWallEmber
+          : terrainTex.mineWallMoss
+        : terrainTex.mineWallMoss;
       const wallGeo = new THREE.BoxGeometry(1.0, wallHeight, 1.0);
       const wallMat = new THREE.MeshStandardMaterial({
-        map: wallTex,
-        bumpMap: wallBump,
-        bumpScale: 0.085,
-        roughness: 0.88,
-        metalness: 0.06,
+        map: wallTexSet.map,
+        normalMap: wallTexSet.normalMap,
+        normalScale: wallTexSet.normalMap ? new THREE.Vector2(1.65, 1.65) : undefined,
+        roughnessMap: wallTexSet.roughnessMap,
+        roughness: 0.92,
+        metalness: 0.05,
       });
       const wallInst = new THREE.InstancedMesh(wallGeo, wallMat, buckets.WALL.length);
       wallInst.castShadow = !this.isSoftwareGl;
@@ -1246,75 +1369,151 @@ export class ThreeWorldRenderer {
       wallInst.userData.disposeGeo = true;
       wallInst.userData.disposeMat = true;
 
-      const capGeo = new THREE.BoxGeometry(1.05, 0.14, 1.05);
+      const capGeo = new THREE.BoxGeometry(1.04, 0.14, 1.04);
       const capMat = new THREE.MeshStandardMaterial({
-        color: biome.wallTop,
-        bumpMap: wallBump,
-        bumpScale: 0.04,
-        roughness: 0.92,
-        metalness: 0.03,
+        color: inDungeon ? 0x070708 : biome.wallTop,
+        roughness: 0.97,
+        metalness: 0.02,
       });
       const capInst = new THREE.InstancedMesh(capGeo, capMat, buckets.WALL.length);
       capInst.receiveShadow = true;
       capInst.userData.disposeGeo = true;
       capInst.userData.disposeMat = true;
 
-      const lipGeo = new THREE.BoxGeometry(1.08, 0.06, 1.08);
-      const lipMat = new THREE.MeshStandardMaterial({
-        color: biome.wallEdge,
-        roughness: 0.85,
-        metalness: 0.1,
-      });
-      const lipInst = new THREE.InstancedMesh(lipGeo, lipMat, buckets.WALL.length);
-      lipInst.userData.disposeGeo = true;
-      lipInst.userData.disposeMat = true;
+      // Craggy natural rock outcrops embedded on wall bases and wall edges to break blocky voxel grid
+      const rockOutcrops: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
 
       buckets.WALL.forEach(({ c, r }, i) => {
-        const hVar = inDungeon ? (((c * 31 + r * 17) % 7) - 3) * 0.06 : (((c * 13 + r * 29) % 5) - 2) * 0.04;
+        const hVar = inDungeon ? (((c * 31 + r * 17) % 7) - 3) * 0.09 : (((c * 13 + r * 29) % 5) - 2) * 0.04;
         const localH = wallHeight + hVar;
         _vec3b.set(c + 0.5, localH * 0.5, r + 0.5);
         _quat.identity();
         _scaleVec.set(1, localH / wallHeight, 1);
         _mat4.compose(_vec3b, _quat, _scaleVec);
         wallInst.setMatrixAt(i, _mat4);
-        _mat4.makeTranslation(c + 0.5, localH + 0.07, r + 0.5);
+        _mat4.makeTranslation(c + 0.5, localH + 0.06, r + 0.5);
         capInst.setMatrixAt(i, _mat4);
-        _mat4.makeTranslation(c + 0.5, localH - 0.02, r + 0.5);
-        lipInst.setMatrixAt(i, _mat4);
+
+        const shade = 0.78 + (((c * 17 + r * 23) % 11) / 11) * 0.34;
+        _color.setRGB(shade, shade, shade);
+        wallInst.setColorAt(i, _color);
+
+        if (inDungeon) {
+          // Upper craggy rock ridge on wall tops
+          if ((c + r) % 2 === 0) {
+            rockOutcrops.push({
+              x: c + 0.5 + (((c * 7) % 5) - 2) * 0.06,
+              y: localH + 0.02,
+              z: r + 0.5 + (((r * 11) % 5) - 2) * 0.06,
+              sx: 0.92 + ((c * 3) % 4) * 0.14,
+              sy: 0.36 + ((r * 5) % 4) * 0.12,
+              sz: 0.92 + ((r * 7) % 4) * 0.14,
+              ry: (c * 0.7 + r * 1.3) % Math.PI,
+            });
+          }
+          // Jutting cave rock buttress along wall edges facing walkable tunnels
+          if (isWalkableFloor(c, r + 1) && (c * 13 + r * 7) % 2 === 0) {
+            rockOutcrops.push({
+              x: c + 0.35 + ((c * 5) % 3) * 0.15,
+              y: 0.42 + ((c + r) % 3) * 0.18,
+              z: r + 0.98,
+              sx: 0.52 + ((c * 3) % 3) * 0.14,
+              sy: 0.85 + ((r * 7) % 4) * 0.22,
+              sz: 0.34,
+              ry: c * 0.9,
+            });
+          }
+          if (isWalkableFloor(c + 1, r) && (c * 11 + r * 19) % 2 === 0) {
+            rockOutcrops.push({
+              x: c + 0.98,
+              y: 0.38 + ((c + r) % 3) * 0.16,
+              z: r + 0.4 + ((r * 5) % 3) * 0.12,
+              sx: 0.34,
+              sy: 0.82 + ((c * 5) % 4) * 0.22,
+              sz: 0.52 + ((r * 3) % 3) * 0.14,
+              ry: r * 0.8,
+            });
+          }
+          if (isWalkableFloor(c - 1, r) && (c * 17 + r * 5) % 2 === 0) {
+            rockOutcrops.push({
+              x: c + 0.02,
+              y: 0.38 + ((c + r) % 3) * 0.16,
+              z: r + 0.4 + ((r * 7) % 3) * 0.12,
+              sx: 0.34,
+              sy: 0.82 + ((c * 5) % 4) * 0.22,
+              sz: 0.52 + ((r * 3) % 3) * 0.14,
+              ry: r * 0.6,
+            });
+          }
+        }
       });
       wallInst.instanceMatrix.needsUpdate = true;
+      if (wallInst.instanceColor) wallInst.instanceColor.needsUpdate = true;
       capInst.instanceMatrix.needsUpdate = true;
-      lipInst.instanceMatrix.needsUpdate = true;
-      this.mapGroup.add(wallInst, capInst, lipInst);
+      this.mapGroup.add(wallInst, capInst);
 
-      // Hanging organic wall details (vines / icicles / molten lava drips) facing open floor tiles
+      if (rockOutcrops.length > 0) {
+        const rockInst = new THREE.InstancedMesh(sharedCavernRockGeo, wallMat, rockOutcrops.length);
+        rockInst.castShadow = !this.isSoftwareGl;
+        rockInst.receiveShadow = true;
+        rockOutcrops.forEach((ro, idx) => {
+          _vec3b.set(ro.x, ro.y, ro.z);
+          _quat.setFromEuler(_euler.set(0, ro.ry, 0));
+          _scaleVec.set(ro.sx, ro.sy, ro.sz);
+          _mat4.compose(_vec3b, _quat, _scaleVec);
+          rockInst.setMatrixAt(idx, _mat4);
+        });
+        rockInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(rockInst);
+      }
+
+      // Unexcavated solid rock ceiling mass around mine chambers so tunnels look deep underground
+      if (inDungeon && buckets.SOLID_VOID.length > 0) {
+        const voidGeo = new THREE.BoxGeometry(1.02, 0.25, 1.02);
+        const voidMat = new THREE.MeshStandardMaterial({
+          color: 0x050506,
+          roughness: 0.99,
+          metalness: 0.0,
+        });
+        const voidInst = new THREE.InstancedMesh(voidGeo, voidMat, buckets.SOLID_VOID.length);
+        voidInst.userData.disposeGeo = true;
+        voidInst.userData.disposeMat = true;
+        buckets.SOLID_VOID.forEach(({ c, r }, idx) => {
+          _mat4.makeTranslation(c + 0.5, wallHeight + 0.04, r + 0.5);
+          voidInst.setMatrixAt(idx, _mat4);
+        });
+        voidInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(voidInst);
+      }
+
+      // Hanging natural stalactites / moss vines / icicles / magma spikes on north rock faces
       if (inDungeon) {
         const dripCoords: Array<{ x: number; z: number; len: number }> = [];
         for (const { c, r } of buckets.WALL) {
-          if (r + 1 < rows && tiles[r + 1][c] !== 'WALL' && tiles[r + 1][c] !== 'WALL_TOP' && tiles[r + 1][c] !== 'VOID') {
+          if (r + 1 < rows && isWalkableFloor(c, r + 1)) {
             if ((c * 19 + r * 13) % 3 === 0) {
               dripCoords.push({
                 x: c + 0.25 + ((c * 7) % 5) * 0.12,
-                z: r + 1.03,
-                len: 0.45 + ((c * 11 + r * 3) % 5) * 0.16,
+                z: r + 1.05,
+                len: 0.42 + ((c * 11 + r * 3) % 5) * 0.16,
               });
             }
           }
         }
         if (dripCoords.length > 0) {
-          const dripGeo = new THREE.ConeGeometry(0.08, 1.0, 5);
+          const dripGeo = new THREE.ConeGeometry(0.085, 1.0, 5);
           dripGeo.rotateX(Math.PI);
           const dripMat =
             biome.id === 'FROST_CAVERN'
-              ? new THREE.MeshStandardMaterial({ color: 0x9cf0ff, emissive: 0x3ec8ff, emissiveIntensity: 0.65, roughness: 0.1, transparent: true, opacity: 0.85 })
+              ? new THREE.MeshStandardMaterial({ color: 0x6ba8bd, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.88 })
               : biome.id === 'EMBER_CORE'
-              ? new THREE.MeshStandardMaterial({ color: 0xff6e1f, emissive: 0xff4400, emissiveIntensity: 1.8, roughness: 0.2 })
-              : new THREE.MeshStandardMaterial({ color: 0x4b9432, roughness: 0.9 });
+              ? new THREE.MeshStandardMaterial({ color: 0x3b1a14, emissive: 0xb8380b, emissiveIntensity: 0.55, roughness: 0.78 })
+              : new THREE.MeshStandardMaterial({ color: 0x334024, roughness: 0.94 });
           const dripInst = new THREE.InstancedMesh(dripGeo, dripMat, dripCoords.length);
           dripInst.userData.disposeGeo = true;
           dripInst.userData.disposeMat = true;
           dripCoords.forEach((dc, idx) => {
-            _vec3b.set(dc.x, wallHeight - dc.len * 0.45, dc.z);
+            _vec3b.set(dc.x, wallHeight - dc.len * 0.44, dc.z);
             _quat.identity();
             _scaleVec.set(1, dc.len, 1);
             _mat4.compose(_vec3b, _quat, _scaleVec);
@@ -1326,44 +1525,194 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Subtle glowing abyss rim outlining dungeon chambers
+    // Authentic Subterranean Mine Architecture: Timber Pit-Prop Support Arches & Minecart Rails
+    this.abyssBorderMat = null;
     if (inDungeon) {
-      const borderCol =
-        biome.id === 'FROST_CAVERN' ? 0x3ed4ff : biome.id === 'EMBER_CORE' ? 0xff5a18 : 0x5be38d;
-      const borderMat = new THREE.MeshBasicMaterial({
-        color: borderCol,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+      const timberMat = new THREE.MeshStandardMaterial({
+        map: worldTex.mineTimber.map,
+        normalMap: worldTex.mineTimber.normalMap,
+        normalScale: worldTex.mineTimber.normalMap ? new THREE.Vector2(1.2, 1.2) : undefined,
+        roughness: 0.9,
+        metalness: 0.04,
       });
-      this.abyssBorderMat = borderMat;
-      const edges: Array<[number, number, number, number]> = [
-        [cols * 0.5, 0.05, cols + 0.5, 0.28],
-        [cols * 0.5, rows - 0.05, cols + 0.5, 0.28],
-        [0.05, rows * 0.5, 0.28, rows + 0.5],
-        [cols - 0.05, rows * 0.5, 0.28, rows + 0.5],
-      ];
-      for (const [ex, ez, ew, ed] of edges) {
-        const em = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.14, ed), borderMat);
-        em.position.set(ex, 0.02, ez);
-        em.userData.disposeGeo = true;
-        em.userData.disposeMat = true;
-        this.mapGroup.add(em);
+      const ironMat = new THREE.MeshStandardMaterial({
+        map: worldTex.forgedSteel.map,
+        normalMap: worldTex.forgedSteel.normalMap,
+        color: 0x5c473e,
+        roughness: 0.48,
+        metalness: 0.85,
+      });
+
+      const isSolidWall = (tx: number, ty: number): boolean => {
+        if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) return true;
+        const t = tiles[ty][tx];
+        return t === 'WALL' || t === 'WALL_TOP' || t === 'VOID';
+      };
+
+      // 1) Heavy oak timber mine-shaft support frames spanning corridors (3 tiles wide)
+      const shaftFrames: Array<{ x: number; z: number; span: number; rotY: number }> = [];
+      const hasBoss = state.enemies.some((e) => e.isBoss);
+      const frameInterval = hasBoss ? 3 : 4;
+      for (let r = 2; r < rows - 2; r++) {
+        for (let c = 2; c < cols - 2; c++) {
+          if (!isWalkableFloor(c, r)) continue;
+          // North-south tunnel span (walls on W and E across 2-3 tiles)
+          if (r % frameInterval === 0 && isSolidWall(c - 2, r) && isSolidWall(c + 2, r) && isWalkableFloor(c - 1, r) && isWalkableFloor(c + 1, r)) {
+            shaftFrames.push({ x: c + 0.5, z: r + 0.5, span: 2.94, rotY: 0 });
+          } else if (
+            c % frameInterval === 0 &&
+            isSolidWall(c, r - 2) &&
+            isSolidWall(c, r + 2) &&
+            isWalkableFloor(c, r - 1) &&
+            isWalkableFloor(c, r + 1)
+          ) {
+            shaftFrames.push({ x: c + 0.5, z: r + 0.5, span: 2.94, rotY: Math.PI / 2 });
+          }
+        }
+      }
+
+      if (shaftFrames.length > 0) {
+        const postGeo = new THREE.BoxGeometry(0.18, 1.66, 0.18);
+        const beamGeo = new THREE.BoxGeometry(1.0, 0.2, 0.2);
+        const braceGeo = new THREE.BoxGeometry(0.42, 0.12, 0.14);
+        const bracketGeo = new THREE.BoxGeometry(0.22, 0.22, 0.23);
+
+        const postInst = new THREE.InstancedMesh(postGeo, timberMat, shaftFrames.length * 2);
+        const beamInst = new THREE.InstancedMesh(beamGeo, timberMat, shaftFrames.length);
+        const braceInst = new THREE.InstancedMesh(braceGeo, timberMat, shaftFrames.length * 2);
+        const bracketInst = new THREE.InstancedMesh(bracketGeo, ironMat, shaftFrames.length * 2);
+        postInst.castShadow = !this.isSoftwareGl;
+        postInst.receiveShadow = true;
+        beamInst.castShadow = !this.isSoftwareGl;
+        beamInst.receiveShadow = true;
+        for (const im of [postInst, beamInst, braceInst, bracketInst]) {
+          im.userData.disposeGeo = true;
+          im.userData.disposeMat = true;
+        }
+
+        const _localOff = new THREE.Vector3();
+        shaftFrames.forEach((f, idx) => {
+          const half = f.span * 0.5 - 0.08;
+          // Left & right timber uprights hugged against the rock walls (path center stays 100% open)
+          for (let side = 0; side < 2; side++) {
+            const sgn = side === 0 ? -1 : 1;
+            _localOff.set(sgn * half, 0.83, 0).applyAxisAngle(_vec3.set(0, 1, 0), f.rotY);
+            _vec3b.set(f.x + _localOff.x, _localOff.y, f.z + _localOff.z);
+            _quat.setFromEuler(_euler.set(0, f.rotY, 0));
+            _scaleVec.set(1, 1, 1);
+            _mat4.compose(_vec3b, _quat, _scaleVec);
+            postInst.setMatrixAt(idx * 2 + side, _mat4);
+
+            // Iron corner gusset bracket
+            _localOff.set(sgn * half, 1.54, 0).applyAxisAngle(_vec3.set(0, 1, 0), f.rotY);
+            _vec3b.set(f.x + _localOff.x, _localOff.y, f.z + _localOff.z);
+            _mat4.compose(_vec3b, _quat, _scaleVec);
+            bracketInst.setMatrixAt(idx * 2 + side, _mat4);
+
+            // Diagonal 45-degree timber knee brace
+            _localOff.set(sgn * (half - 0.16), 1.38, 0).applyAxisAngle(_vec3.set(0, 1, 0), f.rotY);
+            _vec3b.set(f.x + _localOff.x, _localOff.y, f.z + _localOff.z);
+            _quat.setFromEuler(_euler.set(0, f.rotY, sgn * 0.78));
+            _mat4.compose(_vec3b, _quat, _scaleVec);
+            braceInst.setMatrixAt(idx * 2 + side, _mat4);
+          }
+
+          // Heavy overhead oak crossbeam
+          _vec3b.set(f.x, 1.56, f.z);
+          _quat.setFromEuler(_euler.set(0, f.rotY, 0));
+          _scaleVec.set(f.span, 1, 1);
+          _mat4.compose(_vec3b, _quat, _scaleVec);
+          beamInst.setMatrixAt(idx, _mat4);
+        });
+        postInst.instanceMatrix.needsUpdate = true;
+        beamInst.instanceMatrix.needsUpdate = true;
+        braceInst.instanceMatrix.needsUpdate = true;
+        bracketInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(postInst, beamInst, braceInst, bracketInst);
+      }
+
+      // 2) Rusted iron minecart rails & weathered wooden sleepers along straight corridor centerlines
+      const railSegments: Array<{ x: number; z: number; rotY: number }> = [];
+      const railSeen = new Set<string>();
+      for (let r = 2; r < rows - 2; r++) {
+        for (let c = 2; c < cols - 2; c++) {
+          if (!isWalkableFloor(c, r)) continue;
+          // Detect 3-wide corridor spine tile (don't clutter wide boss arena center)
+          const isNsSpine =
+            isSolidWall(c - 2, r) &&
+            isSolidWall(c + 2, r) &&
+            isWalkableFloor(c - 1, r) &&
+            isWalkableFloor(c + 1, r) &&
+            isWalkableFloor(c, r - 1) &&
+            isWalkableFloor(c, r + 1);
+          const isEwSpine =
+            isSolidWall(c, r - 2) &&
+            isSolidWall(c, r + 2) &&
+            isWalkableFloor(c, r - 1) &&
+            isWalkableFloor(c, r + 1) &&
+            isWalkableFloor(c - 1, r) &&
+            isWalkableFloor(c + 1, r);
+
+          if (isNsSpine && !railSeen.has(`${c},${r}`)) {
+            railSeen.add(`${c},${r}`);
+            railSegments.push({ x: c + 0.5, z: r + 0.5, rotY: 0 });
+          } else if (isEwSpine && !railSeen.has(`${c},${r}`)) {
+            railSeen.add(`${c},${r}`);
+            railSegments.push({ x: c + 0.5, z: r + 0.5, rotY: Math.PI / 2 });
+          }
+        }
+      }
+
+      if (railSegments.length > 0) {
+        const sleeperGeo = new THREE.BoxGeometry(0.66, 0.025, 0.11);
+        const railGeo = new THREE.BoxGeometry(0.045, 0.032, 1.02);
+        const sleeperInst = new THREE.InstancedMesh(sleeperGeo, timberMat, railSegments.length * 3);
+        const railInst = new THREE.InstancedMesh(railGeo, ironMat, railSegments.length * 2);
+        sleeperInst.receiveShadow = true;
+        railInst.receiveShadow = true;
+        sleeperInst.userData.disposeGeo = true;
+        sleeperInst.userData.disposeMat = true;
+        railInst.userData.disposeGeo = true;
+        railInst.userData.disposeMat = true;
+
+        const _rOff = new THREE.Vector3();
+        railSegments.forEach((seg, idx) => {
+          for (let s = 0; s < 3; s++) {
+            const dz = (s - 1) * 0.33;
+            _rOff.set(0, 0.012, dz).applyAxisAngle(_vec3.set(0, 1, 0), seg.rotY);
+            _vec3b.set(seg.x + _rOff.x, _rOff.y, seg.z + _rOff.z);
+            _quat.setFromEuler(_euler.set(0, seg.rotY + (((idx + s) % 3) - 1) * 0.02, 0));
+            _scaleVec.set(1, 1, 1);
+            _mat4.compose(_vec3b, _quat, _scaleVec);
+            sleeperInst.setMatrixAt(idx * 3 + s, _mat4);
+          }
+          for (let side = 0; side < 2; side++) {
+            const dx = side === 0 ? -0.22 : 0.22;
+            _rOff.set(dx, 0.03, 0).applyAxisAngle(_vec3.set(0, 1, 0), seg.rotY);
+            _vec3b.set(seg.x + _rOff.x, _rOff.y, seg.z + _rOff.z);
+            _quat.setFromEuler(_euler.set(0, seg.rotY, 0));
+            _scaleVec.set(1, 1, 1);
+            _mat4.compose(_vec3b, _quat, _scaleVec);
+            railInst.setMatrixAt(idx * 2 + side, _mat4);
+          }
+        });
+        sleeperInst.instanceMatrix.needsUpdate = true;
+        railInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(sleeperInst, railInst);
       }
     }
 
-    // Ornate glowing inlaid sigil + crumbling stone pillars & spires around boss arenas
+    // Ancient carved boss arena sigil + crumbling stone pillars & subtle mineral spires
     this.bossSigilRing = null;
     if (inDungeon && state.enemies.some((e) => e.isBoss)) {
       const sigCol =
-        biome.id === 'FROST_CAVERN' ? 0x62e2ff : biome.id === 'EMBER_CORE' ? 0xff7024 : 0xa3ff54;
+        biome.id === 'FROST_CAVERN' ? 0x4ba5c9 : biome.id === 'EMBER_CORE' ? 0xd9561e : 0x739c44;
       const outerSigil = new THREE.Mesh(
         new THREE.RingGeometry(3.45, 3.85, 48),
         new THREE.MeshBasicMaterial({
           color: sigCol,
           transparent: true,
-          opacity: 0.44,
+          opacity: 0.28,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
@@ -1379,7 +1728,7 @@ export class ThreeWorldRenderer {
         new THREE.MeshBasicMaterial({
           color: sigCol,
           transparent: true,
-          opacity: 0.38,
+          opacity: 0.24,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
@@ -1392,34 +1741,34 @@ export class ThreeWorldRenderer {
       this.bossSigilRing = innerSigil;
       this.mapGroup.add(outerSigil, innerSigil);
 
-      // Decorative crumbling corner pillars & biome crystals/icicles lining the arena perimeter
+      // Decorative crumbling corner pillars & mineral spires lining the arena perimeter
       const rockTex = biome.id === 'EMBER_CORE' ? getMonsterTextures().magmaBasalt : biome.id === 'FROST_CAVERN' ? getMonsterTextures().glacialIce : getMonsterTextures().mossyRock;
       const pillarMat = new THREE.MeshStandardMaterial({
         map: rockTex.map,
         normalMap: rockTex.normalMap,
-        normalScale: rockTex.normalMap ? new THREE.Vector2(1.1, 1.1) : undefined,
+        normalScale: rockTex.normalMap ? new THREE.Vector2(1.2, 1.2) : undefined,
         bumpMap: rockTex.normalMap ? undefined : rockTex.bumpMap,
         bumpScale: 0.08,
         emissiveMap: rockTex.emissiveMap,
         emissive: rockTex.emissiveMap ? 0xffffff : 0x000000,
-        emissiveIntensity: rockTex.emissiveMap ? 0.45 : 0,
-        roughness: biome.id === 'FROST_CAVERN' ? 0.28 : 0.88,
-        metalness: biome.id === 'FROST_CAVERN' ? 0.15 : 0.08,
+        emissiveIntensity: rockTex.emissiveMap ? 0.32 : 0,
+        roughness: biome.id === 'FROST_CAVERN' ? 0.36 : 0.92,
+        metalness: biome.id === 'FROST_CAVERN' ? 0.12 : 0.06,
       });
       const capTex = getWorldTextures().cobble;
       const capMat = new THREE.MeshStandardMaterial({
         map: capTex.map,
         normalMap: capTex.normalMap,
-        normalScale: capTex.normalMap ? new THREE.Vector2(0.95, 0.95) : undefined,
+        normalScale: capTex.normalMap ? new THREE.Vector2(1.0, 1.0) : undefined,
         bumpMap: capTex.normalMap ? undefined : capTex.bumpMap,
         bumpScale: 0.06,
-        roughness: 0.9,
+        roughness: 0.94,
       });
       const spireMat = new THREE.MeshStandardMaterial({
         color: sigCol,
         emissive: sigCol,
-        emissiveIntensity: 1.35,
-        roughness: 0.15,
+        emissiveIntensity: 0.62,
+        roughness: 0.25,
         metalness: 0.2,
       });
       const pillarCoords: Array<[number, number, number]> = [
@@ -1428,7 +1777,7 @@ export class ThreeWorldRenderer {
         [2.2, rows - 2.2, 2.5],
         [cols - 2.2, rows - 2.2, 3.1],
       ];
-      const pillarTint = biome.id === 'EMBER_CORE' ? 0xa36455 : biome.id === 'FROST_CAVERN' ? 0x8cc8e6 : 0xc8ccb8;
+      const pillarTint = biome.id === 'EMBER_CORE' ? 0x5c372f : biome.id === 'FROST_CAVERN' ? 0x4d6b7a : 0x6b6a60;
       const hasPillarGlb = hasModel('pillar');
       this.pillarModelLoadedOnMap = hasPillarGlb;
       pillarCoords.forEach(([px, pz, ph], idx) => {
@@ -1448,7 +1797,7 @@ export class ThreeWorldRenderer {
           shaft.userData.disposeMat = true;
           pGroup.add(plinth, shaft);
         }
-        // Glowing biome crystal / stalactite accent crowning each ruined pillar
+        // Subtle mineral crystal / stalactite accent crowning each ruined pillar
         const spire = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.88, 10), spireMat);
         spire.position.set((idx % 2 === 0 ? 1 : -1) * 0.14, ph + 0.72, 0.12);
         spire.rotation.z = idx % 2 === 0 ? -0.18 : 0.18;
@@ -1458,8 +1807,8 @@ export class ThreeWorldRenderer {
         this.mapGroup.add(pGroup);
       });
 
-      // Dramatic volumetric god-ray light shaft descending onto the boss arena center sigil
-      const shaftMat = makeLightShaftMaterial(sigCol, 0.095);
+      // Restrained dusty cavern shaft descending onto the boss arena center
+      const shaftMat = makeLightShaftMaterial(sigCol, 0.045);
       this.lightShaftMats.push(shaftMat);
       const shaftGeo = new THREE.CylinderGeometry(1.1, 3.8, 12, 24, 1, true);
       const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
@@ -1469,9 +1818,9 @@ export class ThreeWorldRenderer {
       this.mapGroup.add(shaftMesh);
     }
 
-    // Soft sunlit volumetric rays in the Village Camp
+    // Soft dim twilight sunbeams in the Village Camp
     if (!inDungeon) {
-      const sunMat = makeLightShaftMaterial(0xfff0b8, 0.055);
+      const sunMat = makeLightShaftMaterial(0xd4c4a8, 0.026);
       this.lightShaftMats.push(sunMat);
       for (const [sx, sz, tilt] of [
         [8.5, 6.5, 0.28],
@@ -1558,9 +1907,9 @@ export class ThreeWorldRenderer {
         const lx = (p.x + p.w * 0.5) * UNIT_SCALE;
         const lz = (p.y + p.h * 0.5) * UNIT_SCALE;
         const dist = Math.hypot(lx - camPx, lz - camPz);
-        if (dist < 18) {
-          const col = p.type === 'LADDER_DOWN' ? 0xffe066 : p.type === 'ANVIL' ? 0xff7b29 : 0xffa842;
-          const base = p.type === 'LADDER_DOWN' ? 3.2 : p.type === 'CHEST' ? 1.5 : 2.3;
+        if (dist < 20) {
+          const col = p.type === 'LADDER_DOWN' ? 0xffc864 : p.type === 'ANVIL' ? 0xff6e24 : 0xff8f38;
+          const base = p.type === 'LADDER_DOWN' ? 2.8 : p.type === 'CHEST' ? 1.0 : p.type === 'ANVIL' ? 3.0 : 3.1;
           lightSources.push({ x: lx, z: lz, dist, col, intensity: base });
         }
       }
@@ -2310,16 +2659,21 @@ export class ThreeWorldRenderer {
       this.abyssBorderMat.opacity = 0.18 + Math.sin(state.time * 2.4) * 0.06;
     }
 
-    // Drift ambient embers / frost crystals / spores / sunlit pollen around player
+    // Subtle organic oil-lantern flicker on playerLight
+    this.playerLight.intensity =
+      this.basePlayerLightIntensity *
+      (1 + Math.sin(state.time * 7.8) * 0.055 + Math.cos(state.time * 13.4) * 0.03);
+
+    // Drift subtle cavern dust / ash motes around player
     const tx = state.px * UNIT_SCALE;
     const tz = state.py * UNIT_SCALE;
     for (let i = 0; i < ThreeWorldRenderer.MAX_MOTES; i++) {
       const m = this.moteSeeds[i];
-      const rise = ((state.time * m.speed + m.h) % 5.6);
-      const swayX = Math.sin(state.time * 1.4 + m.phase) * 0.45;
-      const swayZ = Math.cos(state.time * 1.1 + m.phase) * 0.35;
-      const s = 0.18 + Math.sin(state.time * 3.5 + m.phase) * 0.08;
-      _vec3b.set(tx + m.ox + swayX, 0.25 + rise, tz + m.oz + swayZ);
+      const rise = ((state.time * m.speed * 0.55 + m.h) % 4.8);
+      const swayX = Math.sin(state.time * 1.1 + m.phase) * 0.45;
+      const swayZ = Math.cos(state.time * 0.9 + m.phase) * 0.35;
+      const s = 0.045 + Math.sin(state.time * 2.8 + m.phase) * 0.015;
+      _vec3b.set(tx + m.ox + swayX, 0.3 + rise, tz + m.oz + swayZ);
       _quat.identity();
       _scaleVec.setScalar(s);
       _mat4.compose(_vec3b, _quat, _scaleVec);

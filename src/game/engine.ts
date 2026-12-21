@@ -48,17 +48,17 @@ import { createVillageMap, VillageMap } from './village';
 const VILLAGE_BIOME: BiomePalette = {
   id: 'MOSS_MINES',
   name: 'Brambledeep Camp',
-  floorA: '#4d7e3e',
-  floorB: '#467438',
-  floorSpeck: '#77b057',
-  wallTop: '#241c17',
-  wallEdge: '#665a4e',
-  wallFace: '#4a4038',
-  wallCrack: '#302821',
-  accent: '#639a4c',
-  ambientDarkness: 'rgba(18, 20, 12, 0.08)',
-  lightColor: 'rgba(255, 224, 150, 0.25)',
-  particleColor: '#ffe88a',
+  floorA: '#354f2d',
+  floorB: '#2f4627',
+  floorSpeck: '#4c6b3b',
+  wallTop: '#14110f',
+  wallEdge: '#473e36',
+  wallFace: '#302a24',
+  wallCrack: '#1d1814',
+  accent: '#527841',
+  ambientDarkness: 'rgba(10, 12, 14, 0.34)',
+  lightColor: 'rgba(255, 192, 112, 0.22)',
+  particleColor: '#c9b478',
 };
 
 let particleUid = 1;
@@ -3179,14 +3179,13 @@ export class BrambledeepEngine {
       ctx.drawImage(this.lightCanvas, 0, 0, this.width, this.height);
       ctx.restore();
     } else {
-      // Cozy golden-hour diagonal sunlight wash across the Village Camp
+      // Moody overcast dusk wash across the Village Camp
       ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      const sunGrad = ctx.createLinearGradient(0, 0, this.width * 0.85, this.height * 0.75);
-      sunGrad.addColorStop(0, 'rgba(255, 224, 152, 0.16)');
-      sunGrad.addColorStop(0.55, 'rgba(255, 200, 120, 0.06)');
-      sunGrad.addColorStop(1, 'rgba(30, 20, 10, 0)');
-      ctx.fillStyle = sunGrad;
+      const duskGrad = ctx.createLinearGradient(0, 0, this.width * 0.85, this.height * 0.75);
+      duskGrad.addColorStop(0, 'rgba(34, 46, 58, 0.18)');
+      duskGrad.addColorStop(0.55, 'rgba(20, 24, 30, 0.12)');
+      duskGrad.addColorStop(1, 'rgba(12, 10, 14, 0.22)');
+      ctx.fillStyle = duskGrad;
       ctx.fillRect(0, 0, this.width, this.height);
       ctx.restore();
     }

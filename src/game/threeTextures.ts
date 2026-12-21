@@ -4,6 +4,7 @@ export interface PbrTexSet {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   normalMap?: THREE.CanvasTexture;
+  roughnessMap?: THREE.CanvasTexture;
   emissiveMap?: THREE.CanvasTexture;
 }
 
@@ -858,8 +859,286 @@ function buildForgedSteel(): PbrTexSet {
   return { map: finalizeTex(ac, true), bumpMap: finalizeTex(bc, false) };
 }
 
+// Realistic subterranean mine floor: packed shale gravel, damp earth, fractured stone slabs & wet patches
+function buildRealisticMineFloor(
+  seed: number,
+  baseRgb: [number, number, number],
+  stoneRgb: [number, number, number],
+  accentRgb: [number, number, number],
+  moistureBias: number,
+): PbrTexSet {
+  const sz = 256;
+  const rand = mulberry32(seed);
+  const [ac, actx] = makeCanvas(sz);
+  const [bc, bctx] = makeCanvas(sz);
+  const [rc, rctx] = makeCanvas(sz);
+
+  actx.fillStyle = `rgb(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]})`;
+  actx.fillRect(0, 0, sz, sz);
+  bctx.fillStyle = '#767676';
+  bctx.fillRect(0, 0, sz, sz);
+  rctx.fillStyle = '#ececec';
+  rctx.fillRect(0, 0, sz, sz);
+
+  // Broad damp earthen & crushed stone patches
+  for (let i = 0; i < 90; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const rx = 14 + rand() * 34;
+    const ry = 10 + rand() * 26;
+    const rot = rand() * Math.PI;
+    const dark = rand() > 0.45;
+    const dr = dark ? -9 : 8;
+    actx.fillStyle = `rgba(${Math.max(8, stoneRgb[0] + dr)},${Math.max(8, stoneRgb[1] + dr)},${Math.max(8, stoneRgb[2] + dr)},${0.18 + rand() * 0.22})`;
+    actx.beginPath();
+    actx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    actx.fill();
+
+    const bv = dark ? 92 : 148;
+    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.22)`;
+    bctx.beginPath();
+    bctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    bctx.fill();
+  }
+
+  // Irregular fractured mine floor slabs & scree stones
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const w = 5 + rand() * 18;
+    const h = 4 + rand() * 14;
+    const tone = (rand() - 0.5) * 18;
+    actx.fillStyle = `rgba(${Math.max(6, Math.round(stoneRgb[0] + tone))},${Math.max(6, Math.round(stoneRgb[1] + tone))},${Math.max(6, Math.round(stoneRgb[2] + tone))},0.34)`;
+    actx.fillRect(x, y, w, h);
+    const bh = 115 + Math.floor(rand() * 75);
+    bctx.fillStyle = `rgba(${bh},${bh},${bh},0.32)`;
+    bctx.fillRect(x, y, w, h);
+  }
+
+  // Fine gravel & mineral grit
+  for (let i = 0; i < 520; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const r = 1 + rand() * 2.8;
+    const isAccent = rand() < 0.08;
+    actx.fillStyle = isAccent
+      ? `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.38)`
+      : rand() > 0.5
+      ? `rgba(${stoneRgb[0] + 18},${stoneRgb[1] + 18},${stoneRgb[2] + 18},0.32)`
+      : 'rgba(10,9,8,0.42)';
+    actx.fillRect(x, y, r, r);
+    const bg = rand() > 0.5 ? 195 : 55;
+    bctx.fillStyle = `rgba(${bg},${bg},${bg},0.35)`;
+    bctx.fillRect(x, y, r, r);
+  }
+
+  // Natural hairline rock fractures (non-grid)
+  for (let c = 0; c < 11; c++) {
+    let x = rand() * sz;
+    let y = rand() * sz;
+    let ang = rand() * Math.PI * 2;
+    const steps = 6 + Math.floor(rand() * 9);
+    for (let s = 0; s < steps; s++) {
+      const nx = x + Math.cos(ang) * (8 + rand() * 10);
+      const ny = y + Math.sin(ang) * (8 + rand() * 10);
+      actx.strokeStyle = 'rgba(8, 7, 6, 0.55)';
+      actx.lineWidth = 1.2 + rand() * 1.6;
+      actx.beginPath();
+      actx.moveTo(x, y);
+      actx.lineTo(nx, ny);
+      actx.stroke();
+
+      bctx.strokeStyle = '#181818';
+      bctx.lineWidth = 2.2;
+      bctx.beginPath();
+      bctx.moveTo(x, y);
+      bctx.lineTo(nx, ny);
+      bctx.stroke();
+
+      x = nx;
+      y = ny;
+      ang += (rand() - 0.5) * 0.85;
+    }
+  }
+
+  // Damp glossy puddle/moisture patches on roughnessMap (dark = wet & shiny under lantern!)
+  const wetCount = Math.round(6 + moistureBias * 8);
+  for (let i = 0; i < wetCount; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const rx = 18 + rand() * 34;
+    const ry = 14 + rand() * 28;
+    const rot = rand() * Math.PI;
+    const grad = rctx.createRadialGradient(x, y, 2, x, y, Math.max(rx, ry));
+    grad.addColorStop(0, 'rgba(38, 38, 38, 0.92)');
+    grad.addColorStop(0.65, 'rgba(95, 95, 95, 0.6)');
+    grad.addColorStop(1, 'rgba(230, 230, 230, 0)');
+    rctx.fillStyle = grad;
+    rctx.beginPath();
+    rctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    rctx.fill();
+
+    actx.fillStyle = 'rgba(8, 10, 12, 0.22)';
+    actx.beginPath();
+    actx.ellipse(x, y, rx * 0.85, ry * 0.85, rot, 0, Math.PI * 2);
+    actx.fill();
+  }
+
+  return {
+    map: finalizeTex(ac, true),
+    bumpMap: finalizeTex(bc, false),
+    roughnessMap: finalizeTex(rc, false),
+  };
+}
+
+// Quarried stratified mine rock wall: rugged shale strata, pickaxe fractures & mineral/soot streaks
+function buildRealisticMineWall(
+  seed: number,
+  baseRgb: [number, number, number],
+  ledgeRgb: [number, number, number],
+  creviceRgb: [number, number, number],
+): PbrTexSet {
+  const sz = 256;
+  const rand = mulberry32(seed);
+  const [ac, actx] = makeCanvas(sz);
+  const [bc, bctx] = makeCanvas(sz);
+  const [rc, rctx] = makeCanvas(sz);
+
+  actx.fillStyle = `rgb(${baseRgb[0]},${baseRgb[1]},${baseRgb[2]})`;
+  actx.fillRect(0, 0, sz, sz);
+  bctx.fillStyle = '#7c7c7c';
+  bctx.fillRect(0, 0, sz, sz);
+  rctx.fillStyle = '#e2e2e2';
+  rctx.fillRect(0, 0, sz, sz);
+
+  // Horizontal sedimentary rock strata bands with irregular jagged edges
+  const bands = 8;
+  for (let b = 0; b < bands; b++) {
+    const y0 = (b / bands) * sz;
+    const bh = sz / bands;
+    const tone = (rand() - 0.5) * 14;
+    actx.fillStyle = `rgba(${Math.max(6, Math.round(ledgeRgb[0] + tone))},${Math.max(6, Math.round(ledgeRgb[1] + tone))},${Math.max(6, Math.round(ledgeRgb[2] + tone))},0.36)`;
+    actx.fillRect(0, y0 + 2, sz, bh - 4);
+
+    const hVal = 110 + Math.floor(rand() * 80);
+    bctx.fillStyle = `rgba(${hVal},${hVal},${hVal},0.35)`;
+    bctx.fillRect(0, y0 + 2, sz, bh - 4);
+
+    // Jagged dark stratum seam
+    actx.strokeStyle = `rgba(${creviceRgb[0]},${creviceRgb[1]},${creviceRgb[2]},0.72)`;
+    actx.lineWidth = 2 + rand() * 2;
+    bctx.strokeStyle = '#1d1d1d';
+    bctx.lineWidth = 3;
+    actx.beginPath();
+    bctx.beginPath();
+    let py = y0 + (rand() - 0.5) * 6;
+    actx.moveTo(0, py);
+    bctx.moveTo(0, py);
+    for (let x = 16; x <= sz; x += 16) {
+      py = y0 + (rand() - 0.5) * 7;
+      actx.lineTo(x, py);
+      bctx.lineTo(x, py);
+    }
+    actx.stroke();
+    bctx.stroke();
+  }
+
+  // Chiseled angular rock facets
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const w = 10 + rand() * 34;
+    const h = 6 + rand() * 18;
+    const light = rand() > 0.55;
+    actx.fillStyle = light
+      ? `rgba(${ledgeRgb[0] + 14},${ledgeRgb[1] + 14},${ledgeRgb[2] + 14},0.22)`
+      : `rgba(${creviceRgb[0]},${creviceRgb[1]},${creviceRgb[2]},0.34)`;
+    actx.fillRect(x, y, w, h);
+
+    const bh = light ? 185 : 55;
+    bctx.fillStyle = `rgba(${bh},${bh},${bh},0.28)`;
+    bctx.fillRect(x, y, w, h);
+  }
+
+  // Vertical soot / water seepage streaks down the rock face
+  for (let i = 0; i < 24; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz * 0.5;
+    const len = 32 + rand() * 110;
+    actx.strokeStyle = 'rgba(8, 8, 9, 0.28)';
+    actx.lineWidth = 2 + rand() * 5;
+    actx.beginPath();
+    actx.moveTo(x, y);
+    actx.lineTo(x + (rand() - 0.5) * 6, y + len);
+    actx.stroke();
+
+    rctx.strokeStyle = 'rgba(72, 72, 72, 0.45)';
+    rctx.lineWidth = 4 + rand() * 6;
+    rctx.beginPath();
+    rctx.moveTo(x, y);
+    rctx.lineTo(x, y + len);
+    rctx.stroke();
+  }
+
+  return {
+    map: finalizeTex(ac, true),
+    bumpMap: finalizeTex(bc, false),
+    roughnessMap: finalizeTex(rc, false),
+  };
+}
+
+// Dark weathered forest turf / camp earth
+function buildMoodyGround(
+  seed: number,
+  baseHex: string,
+  darkHex: string,
+  accentHex: string,
+  isSoil = false,
+): PbrTexSet {
+  const sz = 256;
+  const rand = mulberry32(seed);
+  const [ac, actx] = makeCanvas(sz);
+  const [bc, bctx] = makeCanvas(sz);
+  actx.fillStyle = baseHex;
+  actx.fillRect(0, 0, sz, sz);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, sz, sz);
+
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const r = 4 + rand() * 16;
+    actx.fillStyle = rand() > 0.45 ? darkHex : accentHex;
+    actx.globalAlpha = 0.16 + rand() * 0.18;
+    actx.beginPath();
+    actx.ellipse(x, y, r, r * (0.5 + rand() * 0.6), rand() * Math.PI, 0, Math.PI * 2);
+    actx.fill();
+    const bg = rand() > 0.5 ? 148 : 98;
+    bctx.fillStyle = `rgba(${bg},${bg},${bg},0.3)`;
+    bctx.beginPath();
+    bctx.ellipse(x, y, r * 0.85, r * 0.55, rand() * Math.PI, 0, Math.PI * 2);
+    bctx.fill();
+  }
+  if (!isSoil) {
+    actx.globalAlpha = 0.34;
+    actx.strokeStyle = accentHex;
+    actx.lineWidth = 1.6;
+    for (let i = 0; i < 95; i++) {
+      const x = rand() * sz;
+      const y = rand() * sz;
+      actx.beginPath();
+      actx.moveTo(x, y);
+      actx.lineTo(x + (rand() - 0.5) * 7, y - 4 - rand() * 7);
+      actx.stroke();
+    }
+  }
+  actx.globalAlpha = 1;
+  return { map: finalizeTex(ac, true), bumpMap: finalizeTex(bc, false) };
+}
+
 let cachedSets: Record<string, PbrTexSet> | null = null;
 let cachedWorldSets: Record<string, PbrTexSet> | null = null;
+let cachedTerrainSets: Record<string, PbrTexSet> | null = null;
 
 export function getMonsterTextures(): Record<string, PbrTexSet> {
   if (cachedSets) return cachedSets;
@@ -885,7 +1164,8 @@ export function getMonsterTextures(): Record<string, PbrTexSet> {
 export function getWorldTextures(): Record<string, PbrTexSet> {
   if (cachedWorldSets) return cachedWorldSets;
   cachedWorldSets = attachNormals({
-    woodGrain: buildWoodGrain(611, '#7c4c26', '#563116', '#9e6a3c'),
+    woodGrain: buildWoodGrain(611, '#5e3b20', '#3d2411', '#784e2b'),
+    mineTimber: buildWoodGrain(615, '#473221', '#26190f', '#5c422c'),
     roofShingle: buildRoofShingles(),
     plasterWall: buildPlaster(),
     bark: buildBark(),
@@ -895,6 +1175,21 @@ export function getWorldTextures(): Record<string, PbrTexSet> {
     leather: buildLeather(),
     forgedSteel: buildForgedSteel(),
     wovenTunic: buildCloth(619, '#d9d9d9', '#8e8e8e', '#ffffff'),
-  }, 2.4);
+  }, 2.6);
   return cachedWorldSets;
+}
+
+export function getTerrainTextures(): Record<string, PbrTexSet> {
+  if (cachedTerrainSets) return cachedTerrainSets;
+  cachedTerrainSets = attachNormals({
+    mineFloorMoss: buildRealisticMineFloor(1101, [40, 36, 32], [52, 47, 41], [66, 78, 48], 0.85),
+    mineFloorFrost: buildRealisticMineFloor(1102, [28, 38, 48], [38, 51, 64], [82, 128, 152], 1.15),
+    mineFloorEmber: buildRealisticMineFloor(1103, [35, 24, 21], [48, 31, 27], [135, 56, 26], 0.45),
+    mineWallMoss: buildRealisticMineWall(1201, [34, 30, 26], [54, 48, 41], [16, 14, 12]),
+    mineWallFrost: buildRealisticMineWall(1202, [24, 34, 44], [42, 58, 72], [11, 16, 22]),
+    mineWallEmber: buildRealisticMineWall(1203, [34, 19, 16], [58, 31, 25], [15, 8, 7]),
+    campGrass: buildMoodyGround(1301, '#314a28', '#25381e', '#466134', false),
+    campDirt: buildMoodyGround(1302, '#4d3c2b', '#382a1d', '#634f3b', true),
+  }, 3.1);
+  return cachedTerrainSets;
 }
