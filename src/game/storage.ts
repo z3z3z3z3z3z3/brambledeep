@@ -28,6 +28,13 @@ export function loadSave(): SaveData {
         : [1],
       perks: Array.isArray(parsed.perks) ? parsed.perks : [],
       bossesDefeated: Array.isArray(parsed.bossesDefeated) ? parsed.bossesDefeated : [],
+      relicsOwned: Array.isArray(parsed.relicsOwned) ? parsed.relicsOwned : [],
+      equippedRelics: Array.isArray(parsed.equippedRelics) ? parsed.equippedRelics : [],
+      bounties:
+        Array.isArray(parsed.bounties) && parsed.bounties.length > 0
+          ? parsed.bounties
+          : structuredClone(INITIAL_SAVE.bounties),
+      endlessUnlocked: Boolean(parsed.endlessUnlocked),
     };
   } catch {
     return structuredClone(INITIAL_SAVE);

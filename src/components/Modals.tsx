@@ -1,13 +1,16 @@
 import {
   ARMOR_TIERS,
   BOOTS_TIERS,
+  CAMP_NPCS,
   CROPS,
+  getFloorDisplayName,
   PICKAXE_TIERS,
+  RELICS,
   SWORD_TIERS,
   UpgradeTier,
 } from '../game/constants';
-import { CropId, HudSnapshot } from '../game/types';
-import { X } from 'lucide-react';
+import { CropId, HudSnapshot, NpcRole } from '../game/types';
+import { Sparkles, X } from 'lucide-react';
 
 interface ModalsProps {
   hud: HudSnapshot;
@@ -17,9 +20,14 @@ interface ModalsProps {
   onCloseModal: () => void;
   onBuyUpgrade: (cat: 'sword' | 'armor' | 'boots' | 'pickaxe') => void;
   onBuySupply: (kind: 'potion' | 'bomb') => void;
+  onCraftRelic: (id: string) => void;
+  onToggleRelic: (id: string) => void;
+  onClaimBounty: (id: string) => void;
+  onSelectNpc: (role: NpcRole) => void;
   onPlantCrop: (plotIndex: number, cropId: CropId) => void;
   onHarvestPlot: (plotIndex: number) => void;
   onEnterFloor: (floor: number) => void;
+  onContinueEndless: () => void;
   onPickPerk: (id: string) => void;
   onRetryFloor: () => void;
   onReturnToCamp: () => void;
@@ -34,13 +42,18 @@ export function Modals({
   onCloseModal,
   onBuyUpgrade,
   onBuySupply,
+  onCraftRelic,
+  onToggleRelic,
+  onClaimBounty,
+  onSelectNpc,
   onPlantCrop,
   onHarvestPlot,
   onEnterFloor,
+  onContinueEndless,
   onPickPerk,
   onRetryFloor,
   onReturnToCamp,
-  onSleep,
+  onSleep: _onSleep,
 }: ModalsProps) {
   // Title Overlay — Full-bleed painted key art with clean floating wordmark & CTA
   if (hud.mode === 'TITLE') {
@@ -159,6 +172,71 @@ export function Modals({
             <span>Space / Shift</span><span className="text-right">Dodge Dash</span>
             <span>1–5 / Scroll</span><span className="text-right">Switch Tool</span>
             <span>E</span><span className="text-right">Interact / Loot</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Victory / Endless Abyss Unlock Modal (Floor 9 cleared)
+  if (hud.mode === 'VICTORY') {
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/72">
+        <div className="parchment-panel rounded-xl p-6 sm:p-7 w-full max-w-md space-y-5 text-center">
+          <div>
+            <div className="font-mono text-xs font-bold uppercase tracking-widest text-[#945814]">
+              Heart of the Deep Cleared
+            </div>
+            <h2 className="font-display text-3xl font-bold text-[#3a2415] mt-1">
+              Victory in Brambledeep
+            </h2>
+            <p className="text-sm text-[#5c3e26] mt-1.5">
+              You felled the Cinder Colossus! The Endless Abyss (Floor 10+) is now open from the Mine Elevator.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-left bg-[#ebd6b0] rounded-lg p-3.5 border border-[#c4a373]">
+            <div>
+              <div className="text-[11px] text-[#705034]">Foes Slain</div>
+              <div className="font-mono text-lg font-bold text-[#342114] tabular-nums">
+                {hud.runStats.kills}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#705034]">Best Combo</div>
+              <div className="font-mono text-lg font-bold text-[#8c5a18] tabular-nums">
+                {hud.runStats.bestCombo}×
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#705034]">Gold Earned</div>
+              <div className="font-mono text-lg font-bold text-[#8c5a18] tabular-nums">
+                {hud.runStats.goldEarned}g
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#705034]">Ores Mined</div>
+              <div className="font-mono text-lg font-bold text-[#342114] tabular-nums">
+                {hud.runStats.oresEarned}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={onContinueEndless}
+              className="flex-1 wood-button rounded-lg py-2.5 text-sm font-bold cursor-pointer"
+            >
+              Enter Endless Abyss (F10)
+            </button>
+            <button
+              type="button"
+              onClick={onReturnToCamp}
+              className="flex-1 ghost-wood-button rounded-lg py-2.5 text-sm font-semibold cursor-pointer"
+            >
+              Return to Camp
+            </button>
           </div>
         </div>
       </div>
@@ -289,8 +367,8 @@ export function Modals({
 
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/62">
-        <div className="parchment-panel rounded-xl overflow-hidden w-full max-w-xl">
-          <div className="relative h-28 sm:h-32 w-full border-b-2 border-[#a8824e] overflow-hidden">
+        <div className="parchment-panel rounded-xl overflow-hidden w-full max-w-xl max-h-[90vh] flex flex-col">
+          <div className="relative h-24 sm:h-28 shrink-0 w-full border-b-2 border-[#a8824e] overflow-hidden">
             <img
               src="src/assets/images/camp_header_forge_1797821239815.jpg"
               alt="Blacksmith Forge"
@@ -314,72 +392,131 @@ export function Modals({
               <X className="w-5 h-5" />
             </button>
           </div>
-          <div className="p-5 sm:p-6 space-y-4">
-
-          <div className="space-y-2.5">
-            {rows.map((row) => {
-              const cur = row.list[row.current];
-              const next = row.list[row.current + 1];
-              const affordable = next ? canAfford(next) : false;
-              return (
-                <div
-                  key={row.cat}
-                  className="flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 bg-[#f7ebd2] border border-[#c4a272]"
-                >
-                  <div>
-                    <div className="text-xs text-[#755336]">{row.title}</div>
-                    <div className="font-display font-bold text-[#342114]">
-                      {cur.name}{' '}
-                      <span className="font-mono text-xs font-normal text-[#6e4e32]">
-                        ({cur.statLabel})
-                      </span>
-                    </div>
-                    {next && (
-                      <div className="text-[11px] font-mono text-[#7c5328] mt-0.5">
-                        Next: {next.name} ({next.statLabel})
+          <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+            <div className="space-y-2">
+              {rows.map((row) => {
+                const cur = row.list[row.current];
+                const next = row.list[row.current + 1];
+                const affordable = next ? canAfford(next) : false;
+                return (
+                  <div
+                    key={row.cat}
+                    className="flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 bg-[#f7ebd2] border border-[#c4a272]"
+                  >
+                    <div>
+                      <div className="text-xs text-[#755336]">{row.title}</div>
+                      <div className="font-display font-bold text-[#342114]">
+                        {cur.name}{' '}
+                        <span className="font-mono text-xs font-normal text-[#6e4e32]">
+                          ({cur.statLabel})
+                        </span>
                       </div>
+                      {next && (
+                        <div className="text-[11px] font-mono text-[#7c5328] mt-0.5">
+                          Next: {next.name} ({next.statLabel})
+                        </div>
+                      )}
+                    </div>
+
+                    {next ? (
+                      <button
+                        type="button"
+                        disabled={!affordable}
+                        onClick={() => onBuyUpgrade(row.cat)}
+                        className="wood-button rounded-md px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer tabular-nums"
+                      >
+                        {next.goldCost}g
+                        {next.oreCost && next.oreLabel ? ` + ${next.oreCost} ${next.oreLabel}` : ''}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-mono font-bold text-[#5d823b]">Max Tier</span>
                     )}
                   </div>
-
-                  {next ? (
-                    <button
-                      type="button"
-                      disabled={!affordable}
-                      onClick={() => onBuyUpgrade(row.cat)}
-                      className="wood-button rounded-md px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer tabular-nums"
-                    >
-                      {next.goldCost}g
-                      {next.oreCost && next.oreLabel ? ` + ${next.oreCost} ${next.oreLabel}` : ''}
-                    </button>
-                  ) : (
-                    <span className="text-xs font-mono font-bold text-[#5d823b]">Max Tier</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="border-t border-[#c4a272] pt-3 flex flex-wrap gap-2 justify-between items-center">
-            <span className="text-xs font-semibold text-[#5c3e26]">Field Supplies</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={hud.gold < 35}
-                onClick={() => onBuySupply('potion')}
-                className="wood-button rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap cursor-pointer"
-              >
-                +1 Tonic (35g)
-              </button>
-              <button
-                type="button"
-                disabled={hud.gold < 25}
-                onClick={() => onBuySupply('bomb')}
-                className="wood-button rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap cursor-pointer"
-              >
-                +1 Bomb (25g)
-              </button>
+                );
+              })}
             </div>
-          </div>
+
+            {/* Craftable Relics & Talismans (Max 2 Equipped) */}
+            <div className="border-t border-[#c4a272] pt-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#4a301c] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#b57a1d]" />
+                  Relic Talismans
+                </span>
+                <span className="font-mono text-[11px] text-[#755336] tabular-nums">
+                  Equipped {hud.equippedRelics.length}/2
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {RELICS.map((rel) => {
+                  const owned = hud.relicsOwned.includes(rel.id);
+                  const equipped = hud.equippedRelics.includes(rel.id);
+                  const canCraft = hud.gold >= rel.goldCost && hud[rel.oreType] >= rel.oreCost;
+                  return (
+                    <div
+                      key={rel.id}
+                      className={`rounded-lg p-2.5 border flex flex-col justify-between gap-2 ${
+                        equipped
+                          ? 'bg-[#efe0bb] border-[#c2872b]'
+                          : 'bg-[#f7ebd2] border-[#c4a272]'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-display text-sm font-bold text-[#342114]">{rel.name}</span>
+                          <span className="font-mono text-[10px] font-bold text-[#6e4e32]">
+                            {rel.effectLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#614229] mt-0.5 leading-snug">{rel.desc}</p>
+                      </div>
+                      {owned ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleRelic(rel.id)}
+                          className={`rounded-md py-1 text-xs font-bold cursor-pointer ${
+                            equipped ? 'wood-button' : 'ghost-wood-button'
+                          }`}
+                        >
+                          {equipped ? 'Equipped (Unequip)' : 'Equip'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canCraft}
+                          onClick={() => onCraftRelic(rel.id)}
+                          className="wood-button rounded-md py-1 text-xs font-bold tabular-nums cursor-pointer"
+                        >
+                          Craft {rel.goldCost}g + {rel.oreCost} {rel.oreLabel}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-[#c4a272] pt-3 flex flex-wrap gap-2 justify-between items-center">
+              <span className="text-xs font-semibold text-[#5c3e26]">Field Supplies</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={hud.gold < 35}
+                  onClick={() => onBuySupply('potion')}
+                  className="wood-button rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap cursor-pointer"
+                >
+                  +1 Tonic (35g)
+                </button>
+                <button
+                  type="button"
+                  disabled={hud.gold < 25}
+                  onClick={() => onBuySupply('bomb')}
+                  className="wood-button rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap cursor-pointer"
+                >
+                  +1 Bomb (25g)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -482,13 +619,102 @@ export function Modals({
     );
   }
 
+  // Camp NPC & Bounty Board Modal
+  if (hud.activeModal === 'BOUNTY') {
+    const roles: NpcRole[] = ['FOREMAN', 'BLACKSMITH', 'HERBALIST'];
+    const activeRole = hud.activeNpcRole ?? 'FOREMAN';
+    const npc = CAMP_NPCS[activeRole];
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/62">
+        <div className="parchment-panel rounded-xl p-5 sm:p-6 w-full max-w-lg space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#7d5228]">
+                {npc.title}
+              </div>
+              <h2 className="font-display text-2xl font-bold text-[#3a2415]">{npc.name}</h2>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseModal}
+              aria-label="Close Bounty Board"
+              className="p-1.5 rounded-md hover:bg-[#dfc598] text-[#593c23] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex gap-1.5">
+            {roles.map((role) => (
+              <button
+                key={role}
+                type="button"
+                onClick={() => onSelectNpc(role)}
+                className={`rounded-md px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                  activeRole === role ? 'wood-button' : 'ghost-wood-button'
+                }`}
+              >
+                {CAMP_NPCS[role].name}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-lg p-3 bg-[#ebd6b0] border border-[#c4a272] text-sm text-[#4a301c] italic">
+            “{npc.greeting}”
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#6e4c30]">
+              Active Camp Bounties
+            </div>
+            {hud.bounties.map((b) => {
+              const ready = !b.claimed && b.progress >= b.target;
+              const pct = Math.min(100, (b.progress / Math.max(1, b.target)) * 100);
+              return (
+                <div
+                  key={b.id}
+                  className="rounded-lg p-3 bg-[#f7ebd2] border border-[#c4a272] flex items-center justify-between gap-3"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-[#342114] text-sm">{b.title}</span>
+                      <span className="font-mono text-xs text-[#6e4e32] tabular-nums">
+                        {b.progress}/{b.target}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#614229] mt-0.5">{b.desc}</p>
+                    <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[#dec397] mt-2">
+                      <div
+                        className="h-full transition-all duration-200"
+                        style={{
+                          width: `${pct}%`,
+                          background: ready ? '#5ba846' : '#c98834',
+                        }}
+                      />
+                    </div>
+                    <div className="font-mono text-[11px] font-semibold text-[#8c5a18] mt-1">
+                      Reward: {b.rewardLabel}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => onClaimBounty(b.id)}
+                    className="wood-button rounded-md px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    {ready ? 'Claim' : 'In Progress'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Mine Elevator Floor Picker
   if (hud.activeModal === 'ELEVATOR') {
-    const floorLabels: Record<number, string> = {
-      1: 'Mossy Mines',
-      4: 'Frost Cavern',
-      7: 'Ember Core',
-    };
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/62">
         <div className="parchment-panel rounded-xl p-6 w-full max-w-sm space-y-4">
@@ -517,7 +743,7 @@ export function Modals({
               >
                 <span>Floor {f}</span>
                 <span className="text-xs font-normal opacity-90">
-                  {floorLabels[f] ?? 'Deep Mines'}
+                  {getFloorDisplayName(f)}
                 </span>
               </button>
             ))}

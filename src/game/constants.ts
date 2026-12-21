@@ -1,4 +1,4 @@
-import { BiomeId, CropId, PerkDef, SaveData } from './types';
+import { BiomeId, BountyState, CropId, NpcRole, PerkDef, RelicDef, SaveData } from './types';
 
 export const TILE_SIZE = 48; // 16px art scaled 3x
 
@@ -67,9 +67,15 @@ export const BIOMES: Record<BiomeId, BiomePalette> = {
 };
 
 export function getBiomeForFloor(floor: number): BiomePalette {
-  if (floor <= 3) return BIOMES.MOSS_MINES;
-  if (floor <= 6) return BIOMES.FROST_CAVERN;
+  const mod = ((Math.max(1, floor) - 1) % 9) + 1;
+  if (mod <= 3) return BIOMES.MOSS_MINES;
+  if (mod <= 6) return BIOMES.FROST_CAVERN;
   return BIOMES.EMBER_CORE;
+}
+
+export function getFloorDisplayName(floor: number): string {
+  const b = getBiomeForFloor(floor);
+  return floor >= 10 ? `Endless Abyss · ${b.name}` : b.name;
 }
 
 export interface UpgradeTier {
@@ -82,15 +88,16 @@ export interface UpgradeTier {
   oreLabel?: string;
   oreCost?: number;
   bladeColor?: string;
+  elementTag?: string;
 }
 
 export const SWORD_TIERS: UpgradeTier[] = [
   { tier: 0, name: 'Rusty Blade', statLabel: '16 DMG', value: 16, goldCost: 0, bladeColor: '#b59d84' },
   { tier: 1, name: 'Copper Claymore', statLabel: '24 DMG', value: 24, goldCost: 80, oreType: 'oreCopper', oreLabel: 'Copper', oreCost: 4, bladeColor: '#e08b4f' },
   { tier: 2, name: 'Iron Broadsword', statLabel: '34 DMG', value: 34, goldCost: 170, oreType: 'oreIron', oreLabel: 'Iron', oreCost: 5, bladeColor: '#d0d9e0' },
-  { tier: 3, name: 'Frostbite Edge', statLabel: '48 DMG', value: 48, goldCost: 300, oreType: 'oreFrost', oreLabel: 'Frost', oreCost: 5, bladeColor: '#8ee4ff' },
-  { tier: 4, name: 'Ember Katana', statLabel: '64 DMG', value: 64, goldCost: 480, oreType: 'oreEmber', oreLabel: 'Ember', oreCost: 6, bladeColor: '#ff964d' },
-  { tier: 5, name: 'Starforge Blade', statLabel: '86 DMG', value: 86, goldCost: 750, oreType: 'oreEmber', oreLabel: 'Ember', oreCost: 10, bladeColor: '#ffe57f' },
+  { tier: 3, name: 'Frostbite Edge', statLabel: '48 DMG · Chill', value: 48, goldCost: 300, oreType: 'oreFrost', oreLabel: 'Frost', oreCost: 5, bladeColor: '#8ee4ff', elementTag: 'Frost Chill' },
+  { tier: 4, name: 'Ember Katana', statLabel: '64 DMG · Burn', value: 64, goldCost: 480, oreType: 'oreEmber', oreLabel: 'Ember', oreCost: 6, bladeColor: '#ff964d', elementTag: 'Ember Burn' },
+  { tier: 5, name: 'Starforge Blade', statLabel: '86 DMG · Wave', value: 86, goldCost: 750, oreType: 'oreEmber', oreLabel: 'Ember', oreCost: 10, bladeColor: '#ffe57f', elementTag: 'Starforge Wave' },
 ];
 
 export const ARMOR_TIERS: UpgradeTier[] = [
@@ -167,6 +174,146 @@ export const PERK_POOL: PerkDef[] = [
   { id: 'deep_breath', name: 'Second Wind', desc: 'Stamina regenerates 40% faster.', statHint: '+40% Stamina', accent: '#6ec4a7' },
 ];
 
+export const RELICS: RelicDef[] = [
+  {
+    id: 'magnet_lodestone',
+    name: 'Magnet Lodestone',
+    desc: 'Pulls drops from twice as far and boosts Gold gains by 20%.',
+    effectLabel: '2× Magnet · +20% Gold',
+    goldCost: 130,
+    oreType: 'oreCopper',
+    oreLabel: 'Copper',
+    oreCost: 4,
+    accent: '#f2c94c',
+  },
+  {
+    id: 'stormstep_band',
+    name: 'Stormstep Band',
+    desc: 'Dashing unleashes crackling lightning bolts that zap nearby foes.',
+    effectLabel: 'Lightning Dash',
+    goldCost: 190,
+    oreType: 'oreIron',
+    oreLabel: 'Iron',
+    oreCost: 3,
+    accent: '#7ce0ff',
+  },
+  {
+    id: 'frostguard_charm',
+    name: 'Frostguard Charm',
+    desc: 'Reduces incoming damage by 18% and chills attackers on contact.',
+    effectLabel: '-18% DMG Taken · Chill',
+    goldCost: 260,
+    oreType: 'oreFrost',
+    oreLabel: 'Frost',
+    oreCost: 4,
+    accent: '#8ee4ff',
+  },
+  {
+    id: 'bloodruby_sigil',
+    name: 'Bloodruby Sigil',
+    desc: 'Critical strikes restore +4 HP and deal +15% bonus crit impact.',
+    effectLabel: '+4 HP / Crit',
+    goldCost: 330,
+    oreType: 'oreEmber',
+    oreLabel: 'Ember',
+    oreCost: 4,
+    accent: '#ff6b5b',
+  },
+];
+
+export const CAMP_NPCS: Record<
+  NpcRole,
+  { name: string; title: string; greeting: string; accent: string }
+> = {
+  BLACKSMITH: {
+    name: 'Garrick',
+    title: 'Master Forgesmith',
+    greeting: 'Bring back ore from the deep veins and I will temper your steel—and bind relics too.',
+    accent: '#ff9c47',
+  },
+  HERBALIST: {
+    name: 'Rowan',
+    title: 'Camp Herbalist',
+    greeting: 'Sunberries soothe bruised ribs, and Ironroot steeps courage right into the blade.',
+    accent: '#8ed15e',
+  },
+  FOREMAN: {
+    name: 'Maren',
+    title: 'Delve Foreman',
+    greeting: 'Watch the floor telegraphs below Floor 3. Claim your bounty slips once the mine is swept!',
+    accent: '#7ce0ff',
+  },
+};
+
+export const BOUNTY_POOL: Array<Omit<BountyState, 'progress' | 'claimed'>> = [
+  {
+    id: 'bounty_slime_sweep',
+    kind: 'SLAY_ENEMIES',
+    title: 'Cavern Sweep',
+    desc: 'Defeat 12 dungeon foes on any floor.',
+    npc: 'FOREMAN',
+    target: 12,
+    rewardGold: 95,
+    rewardLabel: '+95g & +2 Iron',
+    rewardOreType: 'oreIron',
+    rewardOreCount: 2,
+  },
+  {
+    id: 'bounty_ore_haul',
+    kind: 'MINE_ORES',
+    title: 'Ore Requisition',
+    desc: 'Break 6 glowing ore veins underground.',
+    npc: 'BLACKSMITH',
+    target: 6,
+    rewardGold: 85,
+    rewardLabel: '+85g & +2 Bombs',
+    rewardBombs: 2,
+  },
+  {
+    id: 'bounty_deep_delve',
+    kind: 'CLEAR_FLOORS',
+    title: 'Herbalist Expedition',
+    desc: 'Descend 2 floors deeper in the mines.',
+    npc: 'HERBALIST',
+    target: 2,
+    rewardGold: 110,
+    rewardLabel: '+110g & +2 Tonics',
+    rewardPotions: 2,
+  },
+  {
+    id: 'bounty_boss_hunt',
+    kind: 'DEFEAT_BOSS',
+    title: 'Warden Bounty',
+    desc: 'Vanquish a Guardian Boss in a boss chamber.',
+    npc: 'FOREMAN',
+    target: 1,
+    rewardGold: 220,
+    rewardLabel: '+220g & +3 Frost Ore',
+    rewardOreType: 'oreFrost',
+    rewardOreCount: 3,
+  },
+  {
+    id: 'bounty_ember_forge',
+    kind: 'SLAY_ENEMIES',
+    title: 'Steel Temper Test',
+    desc: 'Defeat 18 foes to prove your tempered edge.',
+    npc: 'BLACKSMITH',
+    target: 18,
+    rewardGold: 145,
+    rewardLabel: '+145g & +2 Ember Ore',
+    rewardOreType: 'oreEmber',
+    rewardOreCount: 2,
+  },
+];
+
+export function createInitialBounties(): BountyState[] {
+  return BOUNTY_POOL.slice(0, 3).map((b) => ({
+    ...b,
+    progress: 0,
+    claimed: false,
+  }));
+}
+
 export const INITIAL_SAVE: SaveData = {
   day: 1,
   gold: 60,
@@ -195,6 +342,10 @@ export const INITIAL_SAVE: SaveData = {
   buffSpeedFloors: 0,
   perks: [],
   bossesDefeated: [],
+  relicsOwned: [],
+  equippedRelics: [],
+  bounties: createInitialBounties(),
+  endlessUnlocked: false,
 };
 
 export function xpForLevel(level: number): number {

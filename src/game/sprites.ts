@@ -666,5 +666,40 @@ export function drawProp(
       ctx.fillRect(x + w / 2 + 36, y + 32, 4, 8);
       break;
     }
+    case 'NPC_BLACKSMITH':
+    case 'NPC_HERBALIST':
+    case 'NPC_FOREMAN': {
+      const bob = Math.sin(time * 3 + p.id) * 1.5;
+      const tunic =
+        p.type === 'NPC_BLACKSMITH' ? '#b54b2a' : p.type === 'NPC_HERBALIST' ? '#4f9c46' : '#8f6632';
+      const hat =
+        p.type === 'NPC_BLACKSMITH' ? '#4d2b18' : p.type === 'NPC_HERBALIST' ? '#3a7532' : '#e0aa36';
+      const badge =
+        p.type === 'NPC_BLACKSMITH' ? '#ffb347' : p.type === 'NPC_HERBALIST' ? '#82f58e' : '#ffe066';
+      ctx.fillStyle = 'rgba(18, 12, 8, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2 + 4, y + h - 4, 15, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = tunic;
+      ctx.fillRect(x + w / 2 - 11, y + 18 + bob, 22, 20);
+      ctx.fillStyle = '#f0c6a2';
+      ctx.fillRect(x + w / 2 - 8, y + 5 + bob, 16, 14);
+      ctx.fillStyle = hat;
+      ctx.fillRect(x + w / 2 - 10, y + 1 + bob, 20, 6);
+      ctx.fillStyle = '#1b110b';
+      ctx.fillRect(x + w / 2 - 5, y + 11 + bob, 2, 3);
+      ctx.fillRect(x + w / 2 + 3, y + 11 + bob, 2, 3);
+      // Floating quest indicator
+      const qBob = Math.sin(time * 4.5 + p.id) * 2.5;
+      ctx.fillStyle = badge;
+      ctx.beginPath();
+      ctx.arc(x + w / 2, y - 10 + qBob, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#241409';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('!', x + w / 2, y - 7 + qBob);
+      break;
+    }
   }
 }

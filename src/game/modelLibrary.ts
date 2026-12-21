@@ -58,8 +58,11 @@ const _box = new THREE.Box3();
 const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
 
-function loadOne(key: ModelKey): void {
-  if (cache.has(key) || loading.has(key)) return;
+function loadOne(key: ModelKey, onDone?: () => void): void {
+  if (cache.has(key) || loading.has(key)) {
+    onDone?.();
+    return;
+  }
   loading.add(key);
   _loader.load(
     MODEL_URLS[key],
@@ -90,10 +93,12 @@ function loadOne(key: ModelKey): void {
       });
       loading.delete(key);
       loadedVersion++;
+      onDone?.();
     },
     undefined,
     () => {
       loading.delete(key);
+      onDone?.();
     },
   );
 }
@@ -103,25 +108,34 @@ export function preloadAllModels(): void {
   if (started) return;
   started = true;
   const order: ModelKey[] = [
+    'knight',
     'house',
     'blacksmith',
     'well',
     'pine_tree',
     'bush_berries',
     'rock_moss',
-    'chest_gold',
     'barrel',
     'crate',
-    'pillar',
+    'chest_gold',
     'torch',
     'slime',
-    'knight',
     'rogue',
     'mage',
+    'pillar',
     'maw_gooey',
     'skeleton_warrior',
   ];
-  for (const key of order) loadOne(key);
+  let idx = 0;
+  const next = () => {
+    if (idx >= order.length) return;
+    const key = order[idx++];
+    loadOne(key, () => {
+      window.setTimeout(next, 120);
+    });
+  };
+  // Slight initial delay lets critical JS/HTML/portraits finish first
+  window.setTimeout(next, 250);
 }
 
 export function getModelVersion(): number {

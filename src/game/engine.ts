@@ -3,10 +3,14 @@ import {
   ARMOR_TIERS,
   BiomePalette,
   BOOTS_TIERS,
+  BOUNTY_POOL,
+  CAMP_NPCS,
   CROPS,
   getBiomeForFloor,
+  getFloorDisplayName,
   PERK_POOL,
   PICKAXE_TIERS,
+  RELICS,
   SWORD_TIERS,
   TILE_SIZE,
   xpForLevel,
@@ -20,6 +24,7 @@ import {
   ActiveModal,
   Afterimage,
   BombEntity,
+  BossIntroInfo,
   CropId,
   Enemy,
   FloatingText,
@@ -27,6 +32,7 @@ import {
   HazardZone,
   HudSnapshot,
   LootDrop,
+  NpcRole,
   Particle,
   PerkDef,
   Projectile,
@@ -138,6 +144,9 @@ export class BrambledeepEngine {
   private nearTarget: { kind: string; prop?: WorldProp } | null = null;
   private toast: string | null = null;
   private toastTimer = 0;
+  private bossIntro: BossIntroInfo | null = null;
+  private bossIntroTimer = 0;
+  private activeNpcRole: NpcRole | null = null;
   private comboCount = 0;
   private comboDecayTimer = 0;
   private perkChoices: PerkDef[] = [];
@@ -268,6 +277,10 @@ export class BrambledeepEngine {
     return this.save.perks.includes(id);
   }
 
+  private hasRelic(id: string): boolean {
+    return this.save.equippedRelics.includes(id);
+  }
+
   // --- Public UI Actions ---
 
   public startNewGame(): void {
@@ -318,7 +331,19 @@ export class BrambledeepEngine {
       bestCombo: 0,
     };
     this.loadFloor(floor);
-    this.showToast(`Floor ${floor} · ${getBiomeForFloor(floor).name}`);
+    this.showToast(`Floor ${floor} · ${getFloorDisplayName(floor)}`);
+    this.emitHud();
+  }
+
+  public continueEndlessFromVictory(): void {
+    gameAudio.unlock();
+    gameAudio.playClick();
+    this.activeModal = null;
+    this.mode = 'DUNGEON';
+    this.hp = Math.min(this.getMaxHp(), this.hp + 40);
+    this.stamina = this.maxStamina;
+    this.loadFloor(10);
+    this.showToast(`Endless Abyss · Floor 10`);
     this.emitHud();
   }
 
@@ -339,13 +364,36 @@ export class BrambledeepEngine {
     if (floor > this.save.bestFloor) {
       this.save.bestFloor = floor;
     }
-    // Unlock elevator checkpoints at floors 1, 4, 7, 10...
-    const checkpoint = floor >= 7 ? 7 : floor >= 4 ? 4 : 1;
+    if (floor >= 10 && !this.save.endlessUnlocked) {
+      this.save.endlessUnlocked = true;
+    }
+    // Unlock elevator checkpoints at floors 1, 4, 7, 10
+    const checkpoint = floor >= 10 ? 10 : floor >= 7 ? 7 : floor >= 4 ? 4 : 1;
     if (!this.save.unlockedCheckpoints.includes(checkpoint)) {
       this.save.unlockedCheckpoints.push(checkpoint);
       this.save.unlockedCheckpoints.sort((a, b) => a - b);
       this.showToast(`Elevator unlocked: Floor ${checkpoint}`);
     }
+
+    const boss = this.dungeon.enemies.find((e) => e.isBoss);
+    if (boss) {
+      const subtitleMap: Record<string, string> = {
+        BOSS_SLIME_KING: floor >= 10 ? 'Abyssal Gelatin Sovereign' : 'Sovereign of the Mossy Depths',
+        BOSS_FROST_WARDEN: floor >= 10 ? 'Abyssal Lich of Eternal Rime' : 'Lich of the Shattered Glacier',
+        BOSS_CINDER_COLOSSUS: floor >= 10 ? 'Abyssal Titan of Living Magma' : 'Molten Titan of the Core',
+      };
+      this.bossIntro = {
+        kind: boss.kind,
+        name: boss.name,
+        subtitle: subtitleMap[boss.kind] ?? 'Chamber Guardian',
+        floor,
+      };
+      this.bossIntroTimer = 2.1;
+    } else {
+      this.bossIntro = null;
+      this.bossIntroTimer = 0;
+    }
+
     persistSave(this.save);
   }
 
@@ -455,6 +503,94 @@ export class BrambledeepEngine {
     gameAudio.playCoin();
     this.emitHud();
     return true;
+  }
+
+  public craftRelic(relicId: string): boolean {
+    const def = RELICS.find((r) => r.id === relicId);
+    if (!def || this.save.relicsOwned.includes(relicId)) return false;
+    if (this.save.gold < def.goldCost || this.save[def.oreType] < def.oreCost) return false;
+    this.save.gold -= def.goldCost;
+    this.save[def.oreType] -= def.oreCost;
+    this.save.relicsOwned.push(relicId);
+    if (this.save.equippedRelics.length < 2) {
+      this.save.equippedRelics.push(relicId);
+    }
+    persistSave(this.save);
+    gameAudio.playUpgrade();
+    this.spawnBurst(this.px, this.py, def.accent, 18);
+    this.showToast(`Crafted ${def.name}`);
+    this.emitHud();
+    return true;
+  }
+
+  public toggleEquipRelic(relicId: string): void {
+    if (!this.save.relicsOwned.includes(relicId)) return;
+    const idx = this.save.equippedRelics.indexOf(relicId);
+    if (idx !== -1) {
+      this.save.equippedRelics.splice(idx, 1);
+    } else {
+      if (this.save.equippedRelics.length >= 2) {
+        this.save.equippedRelics.shift();
+      }
+      this.save.equippedRelics.push(relicId);
+    }
+    persistSave(this.save);
+    gameAudio.playClick();
+    this.emitHud();
+  }
+
+  public openNpcBountyBoard(role: NpcRole): void {
+    this.activeNpcRole = role;
+    this.openModal('BOUNTY');
+  }
+
+  public claimBounty(bountyId: string): boolean {
+    const idx = this.save.bounties.findIndex((b) => b.id === bountyId);
+    if (idx === -1) return false;
+    const b = this.save.bounties[idx];
+    if (b.claimed || b.progress < b.target) return false;
+
+    this.save.gold += b.rewardGold;
+    if (b.rewardOreType && b.rewardOreCount) {
+      this.save[b.rewardOreType] += b.rewardOreCount;
+    }
+    if (b.rewardPotions) this.save.potions += b.rewardPotions;
+    if (b.rewardBombs) this.save.bombs += b.rewardBombs;
+
+    // Rotate in a fresh bounty template not currently active
+    const activeIds = new Set(this.save.bounties.map((x) => x.id));
+    const nextTpl =
+      BOUNTY_POOL.find((tpl) => !activeIds.has(tpl.id)) ??
+      BOUNTY_POOL[Math.floor(Math.random() * BOUNTY_POOL.length)];
+    this.save.bounties[idx] = {
+      ...nextTpl,
+      id: `${nextTpl.id}_${Date.now()}`,
+      progress: 0,
+      claimed: false,
+    };
+
+    persistSave(this.save);
+    gameAudio.playChest();
+    this.spawnBurst(this.px, this.py, '#ffe066', 18);
+    this.showToast(`Claimed ${b.rewardLabel}`);
+    this.emitHud();
+    return true;
+  }
+
+  private advanceBounty(kind: 'SLAY_ENEMIES' | 'MINE_ORES' | 'CLEAR_FLOORS' | 'DEFEAT_BOSS', delta = 1): void {
+    let changed = false;
+    for (const b of this.save.bounties) {
+      if (b.claimed || b.kind !== kind) continue;
+      if (b.progress < b.target) {
+        const prev = b.progress;
+        b.progress = Math.min(b.target, b.progress + delta);
+        changed = true;
+        if (prev < b.target && b.progress >= b.target) {
+          this.showToast(`Bounty Ready: ${b.title}`);
+        }
+      }
+    }
+    if (changed) persistSave(this.save);
   }
 
   public plantCrop(plotIndex: number, cropId: CropId): boolean {
@@ -802,7 +938,36 @@ export class BrambledeepEngine {
     this.invulnTimer = Math.max(this.invulnTimer, 0.24);
     this.stamina -= 18;
     gameAudio.playDash();
-    this.spawnBurst(this.px, this.py + 10, '#f2e0be', 6, 90);
+    this.spawnBurst(this.px, this.py + 10, '#f2e0be', 8, 105);
+
+    if (this.hasRelic('stormstep_band') && this.dungeon) {
+      this.spawnBurst(this.px, this.py, '#7ce0ff', 14, 175);
+      this.particles.push({
+        x: this.px,
+        y: this.py,
+        vx: 0,
+        vy: 0,
+        z: 0,
+        vz: 0,
+        size: 86,
+        color: '#8ceaff',
+        alpha: 0.78,
+        life: 0,
+        maxLife: 0.22,
+        gravity: 0,
+        kind: 'RING',
+      });
+      const zapDmg = 20 + this.save.level * 3;
+      let hitCount = 0;
+      for (const e of [...this.dungeon.enemies]) {
+        if (Math.hypot(e.x - this.px, e.y - this.py) < 138 + e.radius) {
+          this.damageEnemy(e, zapDmg, false, false, Math.atan2(e.y - this.py, e.x - this.px), 110);
+          this.addFloatingText(e.x, e.y - e.radius - 24, 'ZAP!', '#7ce0ff', 0.9);
+          hitCount++;
+          if (hitCount >= 3) break;
+        }
+      }
+    }
   }
 
   private tryPrimaryAction(): void {
@@ -835,6 +1000,52 @@ export class BrambledeepEngine {
         coreColor: isCrit ? '#ffe066' : '#fff8e7',
         comboStep: step,
       });
+
+      // Elemental weapon spark trail along arc
+      if (this.save.swordTier >= 3) {
+        const elemCol =
+          this.save.swordTier === 3 ? '#8ee4ff' : this.save.swordTier === 4 ? '#ff8c3a' : '#ffe57f';
+        for (let i = 0; i < (isFinisher ? 6 : 3); i++) {
+          const sa = this.aimAngle + (Math.random() - 0.5) * arc;
+          const sr = range * (0.55 + Math.random() * 0.4);
+          this.particles.push({
+            x: this.px + Math.cos(sa) * sr,
+            y: this.py + Math.sin(sa) * sr,
+            vx: Math.cos(sa) * 45,
+            vy: Math.sin(sa) * 45,
+            z: 14,
+            vz: 40,
+            size: 4 + Math.random() * 2,
+            color: elemCol,
+            alpha: 1,
+            life: 0,
+            maxLife: 0.26,
+            gravity: 180,
+            kind: 'SPARK',
+          });
+        }
+      }
+
+      // Starforge Blade (Tier 5) fires a piercing crescent wave on the 3rd-hit combo finisher!
+      if (isFinisher && this.save.swordTier >= 5) {
+        this.projectiles.push({
+          id: particleUid++,
+          fromPlayer: true,
+          kind: 'CRESCENT_WAVE',
+          x: this.px + Math.cos(this.aimAngle) * 26,
+          y: this.py + Math.sin(this.aimAngle) * 26,
+          vx: Math.cos(this.aimAngle) * 460,
+          vy: Math.sin(this.aimAngle) * 460,
+          radius: 19,
+          damage: Math.round(finalDmg * 0.68),
+          life: 0,
+          maxLife: 0.72,
+          pierce: 4,
+          color: '#ffe57f',
+          hitIds: new Set(),
+        });
+        this.spawnBurst(this.px + Math.cos(this.aimAngle) * 24, this.py + Math.sin(this.aimAngle) * 24, '#ffe57f', 10, 150);
+      }
 
       // Slight forward lunge on finisher
       this.pvx += Math.cos(this.aimAngle) * (isFinisher ? 150 : 65);
@@ -980,8 +1191,8 @@ export class BrambledeepEngine {
     }
 
     if (landedAny) {
-      this.addShake(isCrit ? 6.5 : 3.5, isCrit ? 0.14 : 0.08);
-      this.hitStopTimer = Math.max(this.hitStopTimer, isCrit ? 0.05 : 0.025);
+      this.addShake(isCrit ? 8.5 : 4.2, isCrit ? 0.16 : 0.09);
+      this.hitStopTimer = Math.max(this.hitStopTimer, isCrit ? 0.062 : 0.028);
     }
   }
 
@@ -994,6 +1205,10 @@ export class BrambledeepEngine {
     knockback: number,
   ): void {
     let finalDmg = rawDmg;
+    if (isCrit && this.hasRelic('bloodruby_sigil')) {
+      finalDmg = Math.round(finalDmg * 1.15);
+      this.hp = Math.min(this.getMaxHp(), this.hp + 4);
+    }
     let armoredBlock = false;
     if (e.armored && !isPickaxe && e.state !== 'STUNNED') {
       finalDmg = Math.max(4, Math.round(rawDmg * 0.45));
@@ -1012,6 +1227,27 @@ export class BrambledeepEngine {
     e.vx += Math.cos(hitAngle) * knockback * kbMul;
     e.vy += Math.sin(hitAngle) * knockback * kbMul;
 
+    // Elemental weapon tier status procs (Frostbite chill / Ember & Starforge burn)
+    if (!isPickaxe && this.selectedSlot === 0) {
+      if (this.save.swordTier === 3) {
+        const wasChilled = (e.chillTimer ?? 0) > 0;
+        e.chillTimer = 2.6;
+        this.spawnBurst(e.x, e.y, '#8ee4ff', 6, 110);
+        if (!wasChilled) {
+          this.addFloatingText(e.x, e.y - e.radius - 26, 'CHILL', '#8ee4ff', 0.85);
+        }
+      } else if (this.save.swordTier >= 4) {
+        const wasBurning = (e.burnTimer ?? 0) > 0;
+        e.burnTimer = 3.2;
+        e.burnTickTimer = e.burnTickTimer ?? 0.55;
+        e.burnDmg = Math.max(5, Math.round(finalDmg * 0.18));
+        this.spawnBurst(e.x, e.y, '#ff8a3d', 6, 120);
+        if (!wasBurning) {
+          this.addFloatingText(e.x, e.y - e.radius - 26, 'BURN', '#ff9c47', 0.85);
+        }
+      }
+    }
+
     gameAudio.playHit(isCrit, armoredBlock);
     this.addFloatingText(
       e.x,
@@ -1024,13 +1260,25 @@ export class BrambledeepEngine {
 
     if (e.hp <= 0) {
       this.killEnemy(e);
-    } else if (e.kind === 'BOSS_SLIME_KING' && !e.splitDone && e.hp < e.maxHp * 0.5 && this.dungeon) {
-      e.splitDone = true;
+    } else if (e.phase === 1 && e.isBoss && e.hp <= e.maxHp * 0.5 && this.dungeon) {
       e.phase = 2;
-      this.showToast('King Bramble Slime splits!');
-      this.dungeon.enemies.push(spawnMinion('SLIME_GREEN', e.x - 56, e.y + 18, this.dungeon.floor));
-      this.dungeon.enemies.push(spawnMinion('SLIME_GREEN', e.x + 56, e.y + 18, this.dungeon.floor));
-      this.spawnBurst(e.x, e.y, '#7be36f', 22, 190);
+      this.addShake(11, 0.28);
+      if (e.kind === 'BOSS_SLIME_KING' && !e.splitDone) {
+        e.splitDone = true;
+        this.showToast('King Bramble Slime splits!');
+        this.addFloatingText(e.x, e.y - 46, 'PHASE 2!', '#a3ff54', 1.35);
+        this.dungeon.enemies.push(spawnMinion('SLIME_GREEN', e.x - 56, e.y + 18, this.dungeon.floor));
+        this.dungeon.enemies.push(spawnMinion('SLIME_GREEN', e.x + 56, e.y + 18, this.dungeon.floor));
+        this.spawnBurst(e.x, e.y, '#7be36f', 24, 190);
+      } else if (e.kind === 'BOSS_FROST_WARDEN') {
+        this.showToast('Frostbone Warden summons a Blizzard!');
+        this.addFloatingText(e.x, e.y - 46, 'GLACIAL FURY!', '#7ce0ff', 1.35);
+        this.spawnBurst(e.x, e.y, '#7ce0ff', 28, 210);
+      } else if (e.kind === 'BOSS_CINDER_COLOSSUS') {
+        this.showToast('Cinder Colossus enters Meltdown!');
+        this.addFloatingText(e.x, e.y - 50, 'MELTDOWN!', '#ff7b29', 1.4);
+        this.spawnBurst(e.x, e.y, '#ff7b29', 30, 220);
+      }
     }
   }
 
@@ -1074,13 +1322,14 @@ export class BrambledeepEngine {
     this.runStats.kills += 1;
     this.runStats.bestCombo = Math.max(this.runStats.bestCombo, this.comboCount);
     this.save.totalKills += 1;
+    this.advanceBounty('SLAY_ENEMIES', 1);
 
     if (this.hasPerk('vampiric')) {
       this.hp = Math.min(this.getMaxHp(), this.hp + 4);
     }
 
     // Loot drops
-    const goldMul = this.hasPerk('lucky_prospect') ? 1.35 : 1;
+    const goldMul = (this.hasPerk('lucky_prospect') ? 1.35 : 1) * (this.hasRelic('magnet_lodestone') ? 1.2 : 1);
     const goldAmt = Math.round(e.goldValue * goldMul);
     const coinCount = e.isBoss ? 10 : Math.min(4, Math.max(1, Math.floor(goldAmt / 8)));
     for (let i = 0; i < coinCount; i++) {
@@ -1096,12 +1345,28 @@ export class BrambledeepEngine {
       if (!this.save.bossesDefeated.includes(e.kind)) {
         this.save.bossesDefeated.push(e.kind);
       }
+      this.advanceBounty('DEFEAT_BOSS', 1);
       this.spawnDrop('POTION', e.x, e.y, 1);
       const oreKind =
         this.dungeon.floor <= 3 ? 'ORE_IRON' : this.dungeon.floor <= 6 ? 'ORE_FROST' : 'ORE_EMBER';
       for (let i = 0; i < 4; i++) this.spawnDrop(oreKind, e.x, e.y, 1);
-      this.showToast(`${e.name} Defeated! Ladder opened`);
       this.openLadder();
+
+      if (e.kind === 'BOSS_CINDER_COLOSSUS' && this.dungeon.floor === 9 && !this.save.endlessUnlocked) {
+        this.save.endlessUnlocked = true;
+        if (!this.save.unlockedCheckpoints.includes(10)) {
+          this.save.unlockedCheckpoints.push(10);
+          this.save.unlockedCheckpoints.sort((a, b) => a - b);
+        }
+        persistSave(this.save);
+        this.mode = 'VICTORY';
+        this.keys.clear();
+        this.mouseDown = false;
+        this.emitHud();
+        return;
+      }
+
+      this.showToast(`${e.name} Defeated! Ladder opened`);
       persistSave(this.save);
     } else if (!this.ladderOpen) {
       const remaining = this.dungeon.enemies.length;
@@ -1137,6 +1402,9 @@ export class BrambledeepEngine {
   private breakProp(p: WorldProp): void {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
+    if (p.type.startsWith('ORE_')) {
+      this.advanceBounty('MINE_ORES', 1);
+    }
     if (p.type === 'ORE_COPPER') {
       this.spawnDrop('ORE_COPPER', cx, cy, 1);
       if (Math.random() < 0.45) this.spawnDrop('ORE_COPPER', cx, cy, 1);
@@ -1252,6 +1520,12 @@ export class BrambledeepEngine {
     const { kind, prop } = this.nearTarget;
     if (kind === 'ANVIL') {
       this.openModal('BLACKSMITH');
+    } else if (kind === 'NPC_BLACKSMITH') {
+      this.openNpcBountyBoard('BLACKSMITH');
+    } else if (kind === 'NPC_HERBALIST') {
+      this.openNpcBountyBoard('HERBALIST');
+    } else if (kind === 'NPC_FOREMAN') {
+      this.openNpcBountyBoard('FOREMAN');
     } else if (kind === 'GARDEN') {
       if (prop && prop.plotIndex !== undefined && this.save.plots[prop.plotIndex]?.ready) {
         this.harvestPlot(prop.plotIndex);
@@ -1283,9 +1557,10 @@ export class BrambledeepEngine {
       if (this.save.buffAttackFloors > 0) this.save.buffAttackFloors -= 1;
       if (this.save.buffSpeedFloors > 0) this.save.buffSpeedFloors -= 1;
       this.advanceCrops(0.5);
+      this.advanceBounty('CLEAR_FLOORS', 1);
       const nextFloor = this.dungeon.floor + 1;
       this.loadFloor(nextFloor);
-      this.showToast(`Floor ${nextFloor} · ${getBiomeForFloor(nextFloor).name}`);
+      this.showToast(`Floor ${nextFloor} · ${getFloorDisplayName(nextFloor)}`);
       this.emitHud();
     } else if (kind === 'LADDER_UP') {
       this.advanceCrops(0.5);
@@ -1296,7 +1571,19 @@ export class BrambledeepEngine {
 
   private damagePlayer(dmg: number, sourceX: number, sourceY: number): void {
     if (this.invulnTimer > 0 || this.mode !== 'DUNGEON') return;
-    this.hp = Math.max(0, this.hp - dmg);
+    let finalDmg = dmg;
+    if (this.hasRelic('frostguard_charm')) {
+      finalDmg = Math.max(1, Math.round(dmg * 0.82));
+      this.spawnBurst(this.px, this.py, '#86e3ff', 10, 145);
+      if (this.dungeon) {
+        for (const e of this.dungeon.enemies) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) < 118) {
+            e.chillTimer = Math.max(e.chillTimer ?? 0, 2.4);
+          }
+        }
+      }
+    }
+    this.hp = Math.max(0, this.hp - finalDmg);
     this.invulnTimer = 0.72;
     this.playerFlashTimer = 0.14;
     const angle = Math.atan2(this.py - sourceY, this.px - sourceX);
@@ -1304,7 +1591,7 @@ export class BrambledeepEngine {
     this.pvy += Math.sin(angle) * 260;
     gameAudio.playPlayerHurt();
     this.addShake(8, 0.18);
-    this.addFloatingText(this.px, this.py - 28, `-${dmg}`, '#ff6b6b', 1.18);
+    this.addFloatingText(this.px, this.py - 28, `-${finalDmg}`, '#ff6b6b', 1.18);
     this.spawnBurst(this.px, this.py, '#ff6b6b', 10, 140);
 
     if (this.hp <= 0) {
@@ -1325,6 +1612,14 @@ export class BrambledeepEngine {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toast = null;
+    }
+
+    if (this.bossIntroTimer > 0) {
+      this.bossIntroTimer -= dt;
+      if (this.bossIntroTimer <= 0) {
+        this.bossIntroTimer = 0;
+        this.bossIntro = null;
+      }
     }
 
     if (this.mode === 'TITLE') {
@@ -1390,6 +1685,28 @@ export class BrambledeepEngine {
         this.stepTimer -= dt;
         if (this.stepTimer <= 0) {
           this.stepTimer = 0.28;
+          const dustColor = !this.dungeon
+            ? '#c9be8d'
+            : getBiomeForFloor(this.dungeon.floor).id === 'FROST_CAVERN'
+            ? '#bfe8ff'
+            : '#a1917e';
+          for (let d = 0; d < 2; d++) {
+            this.particles.push({
+              x: this.px + (Math.random() - 0.5) * 10,
+              y: this.py + 8 + (Math.random() - 0.5) * 6,
+              vx: -ix * (18 + Math.random() * 18) + (Math.random() - 0.5) * 16,
+              vy: -iy * (18 + Math.random() * 18) + (Math.random() - 0.5) * 16,
+              z: 2,
+              vz: 16 + Math.random() * 14,
+              size: 4 + Math.random() * 3,
+              color: dustColor,
+              alpha: 0.55,
+              life: 0,
+              maxLife: 0.34,
+              gravity: 40,
+              kind: 'SQUARE',
+            });
+          }
         }
       }
       const targetVx = ix * spd;
@@ -1523,6 +1840,18 @@ export class BrambledeepEngine {
         bestDist = dist;
         this.nearTarget = { kind: 'ANVIL', prop: p };
         this.interactPrompt = 'Press E · Blacksmith Forge';
+      } else if (p.type === 'NPC_BLACKSMITH') {
+        bestDist = dist;
+        this.nearTarget = { kind: 'NPC_BLACKSMITH', prop: p };
+        this.interactPrompt = 'Press E · Talk to Garrick (Bounties)';
+      } else if (p.type === 'NPC_HERBALIST') {
+        bestDist = dist;
+        this.nearTarget = { kind: 'NPC_HERBALIST', prop: p };
+        this.interactPrompt = 'Press E · Talk to Rowan (Bounties)';
+      } else if (p.type === 'NPC_FOREMAN') {
+        bestDist = dist;
+        this.nearTarget = { kind: 'NPC_FOREMAN', prop: p };
+        this.interactPrompt = 'Press E · Talk to Maren (Bounties)';
       } else if (p.type === 'GARDEN_PLOT') {
         bestDist = dist;
         this.nearTarget = { kind: 'GARDEN', prop: p };
@@ -1557,9 +1886,67 @@ export class BrambledeepEngine {
     if (!this.dungeon) return;
 
     for (const e of [...this.dungeon.enemies]) {
+      if (e.hp <= 0) continue;
       e.animTime += dt;
       if (e.flashTimer > 0) e.flashTimer -= dt;
       e.stateTimer -= dt;
+
+      if (e.chillTimer && e.chillTimer > 0) {
+        e.chillTimer = Math.max(0, e.chillTimer - dt);
+        if (Math.random() < dt * 4) {
+          this.particles.push({
+            x: e.x + (Math.random() - 0.5) * e.radius * 1.3,
+            y: e.y + (Math.random() - 0.5) * e.radius * 0.8,
+            vx: 0,
+            vy: -16,
+            z: 10,
+            vz: 18,
+            size: 3.5,
+            color: '#9ee8ff',
+            alpha: 0.75,
+            life: 0,
+            maxLife: 0.4,
+            gravity: 0,
+            kind: 'SPARK',
+          });
+        }
+      }
+
+      if (e.burnTimer && e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTickTimer = (e.burnTickTimer ?? 0.55) - dt;
+        if (Math.random() < dt * 5) {
+          this.particles.push({
+            x: e.x + (Math.random() - 0.5) * e.radius * 1.2,
+            y: e.y + (Math.random() - 0.5) * e.radius * 0.8,
+            vx: (Math.random() - 0.5) * 20,
+            vy: -24,
+            z: 8,
+            vz: 28,
+            size: 4,
+            color: '#ff903b',
+            alpha: 0.85,
+            life: 0,
+            maxLife: 0.36,
+            gravity: 0,
+            kind: 'SPARK',
+          });
+        }
+        if ((e.burnTickTimer ?? 0) <= 0) {
+          e.burnTickTimer = 0.55;
+          const bDmg = e.burnDmg ?? 5;
+          e.hp -= bDmg;
+          e.flashTimer = 0.06;
+          this.addFloatingText(e.x, e.y - e.radius - 10, `${bDmg}`, '#ff9447', 0.85);
+          if (e.hp <= 0) {
+            this.killEnemy(e);
+            continue;
+          }
+        }
+      }
+
+      const chillMul = (e.chillTimer ?? 0) > 0 ? 0.58 : 1;
+      const moveSpeed = e.speed * chillMul;
 
       const dx = this.px - e.x;
       const dy = this.py - e.y;
@@ -1577,7 +1964,7 @@ export class BrambledeepEngine {
       }
 
       if (e.isBoss) {
-        this.updateBossAi(e, dt, dist, toPlayerAngle);
+        this.updateBossAi(e, dt, dist, toPlayerAngle, chillMul);
       } else if (e.kind === 'ARCHER') {
         if (e.state === 'CHASE') {
           if (dist < 240 && dist > 110 && e.stateTimer <= 0) {
@@ -1586,8 +1973,8 @@ export class BrambledeepEngine {
             e.attackAngle = toPlayerAngle;
           } else {
             const moveDir = dist < 120 ? -1 : dist > 230 ? 1 : 0;
-            e.vx += Math.cos(toPlayerAngle) * e.speed * moveDir * dt * 8;
-            e.vy += Math.sin(toPlayerAngle) * e.speed * moveDir * dt * 8;
+            e.vx += Math.cos(toPlayerAngle) * moveSpeed * moveDir * dt * 8;
+            e.vy += Math.sin(toPlayerAngle) * moveSpeed * moveDir * dt * 8;
           }
         } else if (e.state === 'TELEGRAPH') {
           e.attackAngle = toPlayerAngle;
@@ -1630,10 +2017,11 @@ export class BrambledeepEngine {
               damage: e.damage,
               color: '#a3eb6e',
               triggered: false,
+              kind: 'BURST',
             });
           } else if (dist > 160) {
-            e.vx += Math.cos(toPlayerAngle) * e.speed * dt * 6;
-            e.vy += Math.sin(toPlayerAngle) * e.speed * dt * 6;
+            e.vx += Math.cos(toPlayerAngle) * moveSpeed * dt * 6;
+            e.vy += Math.sin(toPlayerAngle) * moveSpeed * dt * 6;
           }
         } else if (e.stateTimer <= 0) {
           e.state = 'CHASE';
@@ -1648,14 +2036,14 @@ export class BrambledeepEngine {
             e.attackAngle = toPlayerAngle;
           } else {
             const sway = e.kind === 'BAT' ? Math.sin(this.time * 7 + e.id) * 0.65 : 0;
-            e.vx += Math.cos(toPlayerAngle + sway) * e.speed * dt * 7;
-            e.vy += Math.sin(toPlayerAngle + sway) * e.speed * dt * 7;
+            e.vx += Math.cos(toPlayerAngle + sway) * moveSpeed * dt * 7;
+            e.vy += Math.sin(toPlayerAngle + sway) * moveSpeed * dt * 7;
           }
         } else if (e.state === 'TELEGRAPH') {
           if (e.stateTimer <= 0) {
             e.state = 'ATTACK';
             e.stateTimer = 0.28;
-            const lunge = e.kind === 'BAT' ? 320 : 280;
+            const lunge = (e.kind === 'BAT' ? 320 : 280) * chillMul;
             e.vx = Math.cos(e.attackAngle) * lunge;
             e.vy = Math.sin(e.attackAngle) * lunge;
           }
@@ -1679,25 +2067,26 @@ export class BrambledeepEngine {
     }
   }
 
-  private updateBossAi(e: Enemy, dt: number, dist: number, toPlayerAngle: number): void {
+  private updateBossAi(e: Enemy, dt: number, dist: number, toPlayerAngle: number, chillMul = 1): void {
     if (!this.dungeon) return;
+    const bossSpeed = e.speed * chillMul * (e.phase === 2 ? 1.18 : 1);
     if (e.state === 'CHASE') {
-      e.vx += Math.cos(toPlayerAngle) * e.speed * dt * 5;
-      e.vy += Math.sin(toPlayerAngle) * e.speed * dt * 5;
-      if (e.stateTimer <= 0 && dist < 480) {
+      e.vx += Math.cos(toPlayerAngle) * bossSpeed * dt * 5;
+      e.vy += Math.sin(toPlayerAngle) * bossSpeed * dt * 5;
+      if (e.stateTimer <= 0 && dist < 500) {
         e.state = 'TELEGRAPH';
         e.attackAngle = toPlayerAngle;
-        e.stateTimer = 0.58;
+        e.stateTimer = e.phase === 2 ? 0.48 : 0.58;
       }
     } else if (e.state === 'TELEGRAPH') {
       if (e.stateTimer <= 0) {
         e.state = 'ATTACK';
         e.stateTimer = 0.42;
         if (e.kind === 'BOSS_SLIME_KING') {
-          e.vx = Math.cos(e.attackAngle) * 380;
-          e.vy = Math.sin(e.attackAngle) * 380;
-          this.addShake(6, 0.16);
-          const count = e.phase === 2 ? 10 : 7;
+          e.vx = Math.cos(e.attackAngle) * (e.phase === 2 ? 430 : 380) * chillMul;
+          e.vy = Math.sin(e.attackAngle) * (e.phase === 2 ? 430 : 380) * chillMul;
+          this.addShake(e.phase === 2 ? 8 : 6, 0.18);
+          const count = e.phase === 2 ? 12 : 7;
           for (let i = 0; i < count; i++) {
             const a = (i / count) * Math.PI * 2 + this.time;
             this.projectiles.push({
@@ -1706,20 +2095,30 @@ export class BrambledeepEngine {
               kind: 'SHOCKWAVE',
               x: e.x,
               y: e.y,
-              vx: Math.cos(a) * 190,
-              vy: Math.sin(a) * 190,
+              vx: Math.cos(a) * (e.phase === 2 ? 215 : 190),
+              vy: Math.sin(a) * (e.phase === 2 ? 215 : 190),
               radius: 9,
               damage: Math.round(e.damage * 0.8),
               life: 0,
-              maxLife: 1.5,
+              maxLife: 1.55,
               pierce: 0,
               color: '#88f575',
               hitIds: new Set(),
             });
           }
+          // Phase 2 signature: summon reinforcements if outnumbered minions are cleared
+          if (e.phase === 2 && this.dungeon.enemies.length < 4) {
+            const ang = Math.random() * Math.PI * 2;
+            const mx = e.x + Math.cos(ang) * 58;
+            const my = e.y + Math.sin(ang) * 58;
+            if (!this.collidesAt(mx, my, 16)) {
+              this.dungeon.enemies.push(spawnMinion('SLIME_GREEN', mx, my, this.dungeon.floor));
+              this.spawnBurst(mx, my, '#7be36f', 10, 120);
+            }
+          }
         } else if (e.kind === 'BOSS_FROST_WARDEN') {
-          e.vx = Math.cos(e.attackAngle) * 440;
-          e.vy = Math.sin(e.attackAngle) * 440;
+          e.vx = Math.cos(e.attackAngle) * 440 * chillMul;
+          e.vy = Math.sin(e.attackAngle) * 440 * chillMul;
           for (let i = -2; i <= 2; i++) {
             const a = e.attackAngle + i * 0.24;
             this.projectiles.push({
@@ -1739,37 +2138,80 @@ export class BrambledeepEngine {
               hitIds: new Set(),
             });
           }
+          // Phase 2 signature: cross-lance frost volley + lingering blizzard pools
+          if (e.phase === 2) {
+            for (let i = 0; i < 4; i++) {
+              const a = e.attackAngle + (i * Math.PI) / 2 + Math.PI / 4;
+              this.projectiles.push({
+                id: particleUid++,
+                fromPlayer: false,
+                kind: 'ICE_LANCE',
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * 345,
+                vy: Math.sin(a) * 345,
+                radius: 9,
+                damage: Math.round(e.damage * 1.05),
+                life: 0,
+                maxLife: 1.9,
+                pierce: 0,
+                color: '#d4f6ff',
+                hitIds: new Set(),
+              });
+            }
+            if (this.hazards.filter((h) => h.kind === 'BLIZZARD').length < 3) {
+              for (let k = 0; k < 2; k++) {
+                this.hazards.push({
+                  id: particleUid++,
+                  x: this.px + (Math.random() - 0.5) * 140,
+                  y: this.py + (Math.random() - 0.5) * 140,
+                  radius: 64,
+                  timer: 0,
+                  duration: 4.4,
+                  damage: e.damage,
+                  color: '#7ce0ff',
+                  triggered: false,
+                  kind: 'BLIZZARD',
+                  tickTimer: 0.45,
+                });
+              }
+            }
+          }
         } else if (e.kind === 'BOSS_CINDER_COLOSSUS') {
-          this.addShake(9, 0.22);
-          for (let i = 0; i < 3; i++) {
-            const ox = (Math.random() - 0.5) * 180;
-            const oy = (Math.random() - 0.5) * 160;
+          this.addShake(e.phase === 2 ? 12 : 9, 0.24);
+          const meteorCount = e.phase === 2 ? 5 : 3;
+          for (let i = 0; i < meteorCount; i++) {
+            const ox = (Math.random() - 0.5) * 200;
+            const oy = (Math.random() - 0.5) * 180;
             this.hazards.push({
               id: particleUid++,
               x: this.px + ox * 0.65,
               y: this.py + oy * 0.65,
-              radius: 58,
+              radius: e.phase === 2 ? 64 : 58,
               timer: 0,
-              duration: 0.9,
+              duration: e.phase === 2 ? 0.78 : 0.9,
               damage: e.damage,
               color: '#ff7b29',
               triggered: false,
+              kind: e.phase === 2 ? 'METEOR' : 'BURST',
             });
           }
-          for (let i = 0; i < 10; i++) {
-            const a = (i / 10) * Math.PI * 2;
+          const orbCount = e.phase === 2 ? 14 : 10;
+          e.spiralAngle = (e.spiralAngle ?? 0) + 0.55;
+          for (let i = 0; i < orbCount; i++) {
+            const a = (i / orbCount) * Math.PI * 2 + (e.phase === 2 ? e.spiralAngle : 0);
             this.projectiles.push({
               id: particleUid++,
               fromPlayer: false,
               kind: 'FIRE_ORB',
               x: e.x,
               y: e.y,
-              vx: Math.cos(a) * 215,
-              vy: Math.sin(a) * 215,
+              vx: Math.cos(a) * (e.phase === 2 ? 235 : 215),
+              vy: Math.sin(a) * (e.phase === 2 ? 235 : 215),
               radius: 9,
               damage: Math.round(e.damage * 0.85),
               life: 0,
-              maxLife: 1.9,
+              maxLife: 1.95,
               pierce: 0,
               color: '#ff8a3d',
               hitIds: new Set(),
@@ -1779,10 +2221,10 @@ export class BrambledeepEngine {
       }
     } else if (e.state === 'ATTACK' && e.stateTimer <= 0) {
       e.state = 'COOLDOWN';
-      e.stateTimer = e.phase === 2 ? 0.8 : 1.1;
+      e.stateTimer = e.phase === 2 ? 0.72 : 1.1;
     } else if (e.state === 'COOLDOWN' && e.stateTimer <= 0) {
       e.state = 'CHASE';
-      e.stateTimer = 0.7;
+      e.stateTimer = e.phase === 2 ? 0.55 : 0.7;
     }
   }
 
@@ -1807,15 +2249,21 @@ export class BrambledeepEngine {
       }
 
       if (p.fromPlayer && this.dungeon) {
-        let hit = false;
+        let destroyed = false;
         for (const e of [...this.dungeon.enemies]) {
+          if (p.hitIds.has(e.id)) continue;
           if (Math.hypot(p.x - e.x, p.y - e.y) < e.radius + p.radius) {
-            this.damageEnemy(e, p.damage, false, false, Math.atan2(p.vy, p.vx), 120);
-            hit = true;
-            break;
+            p.hitIds.add(e.id);
+            this.damageEnemy(e, p.damage, p.kind === 'CRESCENT_WAVE', false, Math.atan2(p.vy, p.vx), 130);
+            if (p.pierce > 0) {
+              p.pierce -= 1;
+            } else {
+              destroyed = true;
+              break;
+            }
           }
         }
-        if (hit) this.projectiles.splice(i, 1);
+        if (destroyed) this.projectiles.splice(i, 1);
       } else if (!p.fromPlayer) {
         if (Math.hypot(p.x - this.px, p.y - this.py) < 14 + p.radius) {
           this.damagePlayer(p.damage, p.x, p.y);
@@ -1900,9 +2348,39 @@ export class BrambledeepEngine {
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i];
       h.timer += dt;
-      if (h.timer >= h.duration) {
-        this.spawnBurst(h.x, h.y, h.color, 18, 150);
-        this.addShake(5, 0.14);
+      if (h.kind === 'BLIZZARD') {
+        if (Math.random() < dt * 8) {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.random() * h.radius;
+          this.particles.push({
+            x: h.x + Math.cos(a) * r,
+            y: h.y + Math.sin(a) * r,
+            vx: (Math.random() - 0.5) * 26,
+            vy: -18,
+            z: 8,
+            vz: 22,
+            size: 3.5,
+            color: '#c2f2ff',
+            alpha: 0.78,
+            life: 0,
+            maxLife: 0.45,
+            gravity: 0,
+            kind: 'SPARK',
+          });
+        }
+        h.tickTimer = (h.tickTimer ?? 0.55) - dt;
+        if ((h.tickTimer ?? 0) <= 0) {
+          h.tickTimer = 0.68;
+          if (Math.hypot(this.px - h.x, this.py - h.y) <= h.radius) {
+            this.damagePlayer(Math.max(4, Math.round(h.damage * 0.45)), h.x, h.y);
+          }
+        }
+        if (h.timer >= h.duration) {
+          this.hazards.splice(i, 1);
+        }
+      } else if (h.timer >= h.duration) {
+        this.spawnBurst(h.x, h.y, h.color, h.kind === 'METEOR' ? 24 : 18, 165);
+        this.addShake(h.kind === 'METEOR' ? 7 : 5, 0.16);
         if (Math.hypot(this.px - h.x, this.py - h.y) <= h.radius) {
           this.damagePlayer(h.damage, h.x, h.y);
         }
@@ -1912,6 +2390,7 @@ export class BrambledeepEngine {
   }
 
   private updateDrops(dt: number): void {
+    const magnetRange = this.hasRelic('magnet_lodestone') ? 235 : 110;
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.life += dt;
@@ -1927,8 +2406,8 @@ export class BrambledeepEngine {
       }
 
       const dist = Math.hypot(this.px - d.x, this.py - d.y);
-      if (dist < 110 && d.life > 0.18) {
-        const pull = 360 * (1 - dist / 140) + 120;
+      if (dist < magnetRange && d.life > 0.16) {
+        const pull = (magnetRange > 150 ? 480 : 360) * (1 - dist / (magnetRange + 30)) + 140;
         const a = Math.atan2(this.py - d.y, this.px - d.x);
         d.x += Math.cos(a) * pull * dt;
         d.y += Math.sin(a) * pull * dt;
@@ -2022,6 +2501,7 @@ export class BrambledeepEngine {
         playerFlashTimer: this.playerFlashTimer,
         armorTier: this.save.armorTier,
         swordTier: this.save.swordTier,
+        bossIntroPct: this.bossIntroTimer > 0 ? Math.min(1, this.bossIntroTimer / 2.1) : 0,
         shakeX,
         shakeY,
       });
@@ -2511,6 +2991,9 @@ export class BrambledeepEngine {
         { text: 'Cottage', propType: 'COTTAGE', offsetY: -4 },
         { text: 'Forge', propType: 'ANVIL', offsetY: -10 },
         { text: 'Dummy', propType: 'TRAINING_DUMMY', offsetY: -10 },
+        { text: 'Garrick', propType: 'NPC_BLACKSMITH', offsetY: -12 },
+        { text: 'Rowan', propType: 'NPC_HERBALIST', offsetY: -12 },
+        { text: 'Maren', propType: 'NPC_FOREMAN', offsetY: -12 },
       ];
       for (const l of labels) {
         const p = props.find((item) => item.type === l.propType);
@@ -2581,6 +3064,27 @@ export class BrambledeepEngine {
         ctx.fillRect(-10, -2, 20, 4);
         ctx.fillStyle = '#fff8e1';
         ctx.fillRect(6, -3, 5, 6);
+      } else if (p.kind === 'CRESCENT_WAVE') {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius, -1.05, 1.05);
+        ctx.arc(-5, 0, p.radius * 0.72, 1.05, -1.05, true);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius - 1, -0.8, 0.8);
+        ctx.stroke();
+      } else if (p.kind === 'ICE_LANCE') {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(16, 0);
+        ctx.lineTo(-10, -5);
+        ctx.lineTo(-6, 0);
+        ctx.lineTo(-10, 5);
+        ctx.closePath();
+        ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
@@ -2964,7 +3468,7 @@ export class BrambledeepEngine {
       bombs: this.save.bombs,
       selectedSlot: this.selectedSlot,
       floor: this.dungeon?.floor ?? 0,
-      biomeName: this.dungeon ? getBiomeForFloor(this.dungeon.floor).name : 'Brambledeep Camp',
+      biomeName: this.dungeon ? getFloorDisplayName(this.dungeon.floor) : 'Brambledeep Camp',
       isBossFloor: this.dungeon?.isBossFloor ?? false,
       enemiesRemaining: this.dungeon?.enemies.length ?? 0,
       totalFloorEnemies: this.dungeon?.totalEnemies ?? 0,
@@ -2982,7 +3486,9 @@ export class BrambledeepEngine {
             phase: bossEntity.phase,
           }
         : null,
+      bossIntro: this.bossIntro,
       weaponName: sword.name,
+      weaponElement: sword.elementTag ?? null,
       swordTier: this.save.swordTier,
       armorTier: this.save.armorTier,
       bootsTier: this.save.bootsTier,
@@ -2995,6 +3501,11 @@ export class BrambledeepEngine {
       buffSpeedFloors: this.save.buffSpeedFloors,
       perks: [...this.save.perks],
       perkChoices: [...this.perkChoices],
+      relicsOwned: [...this.save.relicsOwned],
+      equippedRelics: [...this.save.equippedRelics],
+      bounties: this.save.bounties.map((b) => ({ ...b })),
+      activeNpcRole: this.activeNpcRole,
+      endlessUnlocked: this.save.endlessUnlocked,
       runStats: { ...this.runStats },
       comboCount: this.comboCount,
     });

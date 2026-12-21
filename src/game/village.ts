@@ -105,6 +105,11 @@ export function createVillageMap(): VillageMap {
   });
   addProp('SIGN', 10.2, 3.3, 1, 1, true, { label: 'MINE_SIGN' });
 
+  // Friendly Village Camp NPCs beside Forge, Garden, and Mine Entrance
+  addProp('NPC_BLACKSMITH', 18.6, 5.7, 0.9, 0.9, true, { label: 'BLACKSMITH' });
+  addProp('NPC_HERBALIST', 8.5, 11.4, 0.9, 0.9, true, { label: 'HERBALIST' });
+  addProp('NPC_FOREMAN', 10.6, 4.3, 0.9, 0.9, true, { label: 'FOREMAN' });
+
   // 4 Interactive crop plots
   addProp('GARDEN_PLOT', 5.4, 11.2, 1, 1, false, { plotIndex: 0, label: 'GARDEN' });
   addProp('GARDEN_PLOT', 6.8, 11.2, 1, 1, false, { plotIndex: 1, label: 'GARDEN' });

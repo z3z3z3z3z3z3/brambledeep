@@ -82,13 +82,20 @@ function makeEnemy(kind: EnemyKind, x: number, y: number, floor: number): Enemy 
   };
 
   const b = base[kind];
-  const hpMul = b.boss ? 1 + Math.floor((floor - 3) / 9) * 0.45 : scale;
+  const isAbyss = floor >= 10;
+  const cycleIdx = Math.max(0, Math.floor((floor - 3) / 9));
+  const hpMul = b.boss
+    ? 1 + cycleIdx * 0.55 + (isAbyss ? (floor - 9) * 0.08 : 0)
+    : scale * (isAbyss ? 1 + (floor - 9) * 0.08 : 1);
+  const dmgMul = b.boss
+    ? 1 + cycleIdx * 0.25 + (isAbyss ? (floor - 9) * 0.04 : 0)
+    : 1 + (floor - 1) * 0.1;
   const maxHp = Math.round(b.hp * hpMul);
 
   return {
     id: uid(),
     kind,
-    name: b.name,
+    name: b.boss && isAbyss ? `Abyssal ${b.name}` : b.name,
     x,
     y,
     vx: 0,
@@ -96,8 +103,8 @@ function makeEnemy(kind: EnemyKind, x: number, y: number, floor: number): Enemy 
     radius: b.radius,
     hp: maxHp,
     maxHp,
-    damage: Math.round(b.dmg * (b.boss ? 1 : 1 + (floor - 1) * 0.1)),
-    speed: b.spd,
+    damage: Math.round(b.dmg * dmgMul),
+    speed: b.spd * (b.boss && isAbyss ? 1.12 : 1),
     xpValue: b.xp,
     goldValue: b.gold,
     state: 'CHASE',
@@ -253,8 +260,9 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
       shakeTimer: 0,
     });
 
+    const modFloor = ((floor - 1) % 9) + 1;
     const bossKind: EnemyKind =
-      floor <= 3 ? 'BOSS_SLIME_KING' : floor <= 6 ? 'BOSS_FROST_WARDEN' : 'BOSS_CINDER_COLOSSUS';
+      modFloor <= 3 ? 'BOSS_SLIME_KING' : modFloor <= 6 ? 'BOSS_FROST_WARDEN' : 'BOSS_CINDER_COLOSSUS';
     enemies.push(makeEnemy(bossKind, arenaRoom.centerX * TILE_SIZE, arenaRoom.centerY * TILE_SIZE - 24, floor));
 
     const spawnX = startRoom.centerX * TILE_SIZE;

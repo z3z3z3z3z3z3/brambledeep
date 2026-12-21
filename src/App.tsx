@@ -67,9 +67,14 @@ export default function App() {
             onCloseModal={() => engineRef.current?.closeModal()}
             onBuyUpgrade={(cat) => engineRef.current?.buyUpgrade(cat)}
             onBuySupply={(kind) => engineRef.current?.buySupply(kind)}
+            onCraftRelic={(id) => engineRef.current?.craftRelic(id)}
+            onToggleRelic={(id) => engineRef.current?.toggleEquipRelic(id)}
+            onClaimBounty={(id) => engineRef.current?.claimBounty(id)}
+            onSelectNpc={(role) => engineRef.current?.openNpcBountyBoard(role)}
             onPlantCrop={(idx: number, cid: CropId) => engineRef.current?.plantCrop(idx, cid)}
             onHarvestPlot={(idx: number) => engineRef.current?.harvestPlot(idx)}
             onEnterFloor={(f) => engineRef.current?.enterDungeon(f)}
+            onContinueEndless={() => engineRef.current?.continueEndlessFromVictory()}
             onPickPerk={(id) => engineRef.current?.pickPerk(id)}
             onRetryFloor={() => engineRef.current?.triggerRetryFloor()}
             onReturnToCamp={() => engineRef.current?.returnToCampFromSummary()}

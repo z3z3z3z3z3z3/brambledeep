@@ -6,7 +6,8 @@ export type ActiveModal =
   | 'GARDEN'
   | 'ELEVATOR'
   | 'LEVEL_UP'
-  | 'CONTROLS';
+  | 'CONTROLS'
+  | 'BOUNTY';
 
 export type BiomeId = 'MOSS_MINES' | 'FROST_CAVERN' | 'EMBER_CORE';
 
@@ -51,7 +52,10 @@ export type PropType =
   | 'FENCE'
   | 'WELL'
   | 'SIGN'
-  | 'GARDEN_PLOT';
+  | 'GARDEN_PLOT'
+  | 'NPC_BLACKSMITH'
+  | 'NPC_HERBALIST'
+  | 'NPC_FOREMAN';
 
 export type EnemyKind =
   | 'SLIME_GREEN'
@@ -66,6 +70,39 @@ export type EnemyKind =
   | 'BOSS_CINDER_COLOSSUS';
 
 export type CropId = 'SUNBERRY' | 'IRONROOT' | 'GLOWCAP';
+
+export type NpcRole = 'BLACKSMITH' | 'HERBALIST' | 'FOREMAN';
+
+export type BountyKind = 'SLAY_ENEMIES' | 'MINE_ORES' | 'CLEAR_FLOORS' | 'DEFEAT_BOSS';
+
+export interface BountyState {
+  id: string;
+  kind: BountyKind;
+  title: string;
+  desc: string;
+  npc: NpcRole;
+  target: number;
+  progress: number;
+  rewardGold: number;
+  rewardLabel: string;
+  rewardOreType?: 'oreCopper' | 'oreIron' | 'oreFrost' | 'oreEmber';
+  rewardOreCount?: number;
+  rewardPotions?: number;
+  rewardBombs?: number;
+  claimed: boolean;
+}
+
+export interface RelicDef {
+  id: string;
+  name: string;
+  desc: string;
+  effectLabel: string;
+  goldCost: number;
+  oreType: 'oreCopper' | 'oreIron' | 'oreFrost' | 'oreEmber';
+  oreLabel: string;
+  oreCost: number;
+  accent: string;
+}
 
 export interface CropPlot {
   index: number;
@@ -97,6 +134,10 @@ export interface SaveData {
   buffSpeedFloors: number;
   perks: string[];
   bossesDefeated: string[];
+  relicsOwned: string[];
+  equippedRelics: string[];
+  bounties: BountyState[];
+  endlessUnlocked: boolean;
 }
 
 export interface RoomRect {
@@ -152,13 +193,18 @@ export interface Enemy {
   isBoss: boolean;
   phase: number;
   splitDone?: boolean;
+  chillTimer?: number;
+  burnTimer?: number;
+  burnTickTimer?: number;
+  burnDmg?: number;
+  spiralAngle?: number;
   hitIds: Set<number>;
 }
 
 export interface Projectile {
   id: number;
   fromPlayer: boolean;
-  kind: 'ARROW' | 'BONE' | 'FROST_SHARD' | 'FIRE_ORB' | 'SHOCKWAVE';
+  kind: 'ARROW' | 'BONE' | 'FROST_SHARD' | 'FIRE_ORB' | 'SHOCKWAVE' | 'CRESCENT_WAVE' | 'ICE_LANCE';
   x: number;
   y: number;
   vx: number;
@@ -196,6 +242,8 @@ export interface HazardZone {
   damage: number;
   color: string;
   triggered: boolean;
+  kind?: 'BURST' | 'BLIZZARD' | 'METEOR';
+  tickTimer?: number;
 }
 
 export interface LootDrop {
@@ -286,6 +334,13 @@ export interface BossHudInfo {
   phase: number;
 }
 
+export interface BossIntroInfo {
+  kind: EnemyKind;
+  name: string;
+  subtitle: string;
+  floor: number;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   activeModal: ActiveModal;
@@ -318,7 +373,9 @@ export interface HudSnapshot {
   interactPrompt: string | null;
   toast: string | null;
   boss: BossHudInfo | null;
+  bossIntro: BossIntroInfo | null;
   weaponName: string;
+  weaponElement: string | null;
   swordTier: number;
   armorTier: number;
   bootsTier: number;
@@ -331,6 +388,11 @@ export interface HudSnapshot {
   buffSpeedFloors: number;
   perks: string[];
   perkChoices: PerkDef[];
+  relicsOwned: string[];
+  equippedRelics: string[];
+  bounties: BountyState[];
+  activeNpcRole: NpcRole | null;
+  endlessUnlocked: boolean;
   runStats: RunStats;
   comboCount: number;
 }

@@ -1368,6 +1368,77 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
       addPart(g, sharedBox, matPbr(wTex.woodGrain, { color: 0xcc9256, roughness: 0.82, bumpScale: 0.04 }), 0, 0.66, 0, 0.68, 0.4, 0.085);
       break;
     }
+    case 'NPC_BLACKSMITH':
+    case 'NPC_HERBALIST':
+    case 'NPC_FOREMAN': {
+      const cfg =
+        p.type === 'NPC_BLACKSMITH'
+          ? {
+              model: 'knight' as const,
+              tint: 0xd96b3b,
+              hatCol: 0x5c3624,
+              tunicCol: 0xb54b2a,
+              markerCol: 0xffb347,
+              hide: ['1H_Sword', '1H_Sword_Offhand', '2H_Sword', 'Knight_Helmet'],
+              rotY: -0.45,
+            }
+          : p.type === 'NPC_HERBALIST'
+          ? {
+              model: 'mage' as const,
+              tint: 0x72d478,
+              hatCol: 0x45873e,
+              tunicCol: 0x5da84e,
+              markerCol: 0x7ef58a,
+              hide: ['1H_Wand', '2H_Staff', 'Spellbook_open'],
+              rotY: 0.4,
+            }
+          : {
+              model: 'rogue' as const,
+              tint: 0xe6ad4c,
+              hatCol: 0xd9a838,
+              tunicCol: 0x8f6632,
+              markerCol: 0xffe066,
+              hide: ['2H_Crossbow', 'Knife', 'Knife_Offhand', 'Throwable'],
+              rotY: 0.2,
+            };
+
+      const rig = createAnimatedChar(cfg.model, 1.38, {
+        tintHex: cfg.tint,
+        hideNodes: cfg.hide,
+      });
+      if (rig) {
+        rig.root.rotation.y = cfg.rotY;
+        rig.play('Idle', false, 0.1);
+        g.add(rig.root);
+        g.userData.animChar = rig;
+      } else {
+        const tunicMat = matPbr(wTex.wovenTunic, { color: cfg.tunicCol, roughness: 0.72 });
+        const skinMat = matStd(0xf0c6a2, 0.68, 0);
+        const hatMat = matPbr(wTex.leather, { color: cfg.hatCol, roughness: 0.76 });
+        addPart(g, sharedCyl, tunicMat, 0, 0.46, 0, 0.22, 0.48, 0.19);
+        addPart(g, sharedSphere, skinMat, 0, 0.84, 0, 0.18, 0.18, 0.18);
+        addPart(g, sharedCone, hatMat, 0, 1.04, 0, 0.28, 0.22, 0.28);
+        g.rotation.y = cfg.rotY;
+      }
+      const marker = addPart(
+        g,
+        sharedOcta,
+        matStd(cfg.markerCol, 0.12, 0.2, cfg.markerCol, 1.5),
+        0,
+        1.78,
+        0,
+        0.13,
+        0.19,
+        0.13,
+        0,
+        0,
+        0,
+        false,
+        false,
+      );
+      marker.userData.npcMarker = true;
+      break;
+    }
     default:
       for (const [fx, fz, col] of [
         [-0.2, 0.1, 0xffe466],

@@ -3,11 +3,14 @@ import {
   Hammer,
   Pause,
   RotateCw,
+  ScrollText,
+  Sparkles,
   Sprout,
   Volume2,
   VolumeX,
   Wind,
 } from 'lucide-react';
+import { RELICS } from '../game/constants';
 import { pixelAtlas } from '../game/pixelAtlas';
 import { EnemyKind, HudSnapshot, ToolSlot } from '../game/types';
 
@@ -23,7 +26,7 @@ interface GameHudProps {
   onSpin: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
-  onOpenModal: (modal: 'BLACKSMITH' | 'GARDEN' | 'ELEVATOR' | 'CONTROLS') => void;
+  onOpenModal: (modal: 'BLACKSMITH' | 'GARDEN' | 'ELEVATOR' | 'CONTROLS' | 'BOUNTY') => void;
   onEnterMines: () => void;
   onBindMinimap: (canvas: HTMLCanvasElement | null) => void;
 }
@@ -144,8 +147,22 @@ export function GameHud({
               </div>
             </div>
 
-            {(hud.buffAttackFloors > 0 || hud.buffSpeedFloors > 0) && (
-              <div className="mt-1 flex items-center gap-2 text-[10px] font-mono text-[#ffe082] tabular-nums">
+            {(hud.buffAttackFloors > 0 || hud.buffSpeedFloors > 0 || hud.weaponElement || hud.equippedRelics.length > 0) && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] font-mono text-[#ffe082] tabular-nums">
+                {hud.weaponElement && (
+                  <span className={hud.weaponElement === 'Frost' ? 'text-[#8ee4ff]' : 'text-[#ff9c47]'}>
+                    {hud.weaponElement} Edge
+                  </span>
+                )}
+                {hud.equippedRelics.map((rid) => {
+                  const def = RELICS.find((r) => r.id === rid);
+                  return def ? (
+                    <span key={rid} className="inline-flex items-center gap-0.5" style={{ color: def.accent }}>
+                      <Sparkles className="w-2.5 h-2.5" />
+                      {def.name.split(' ')[0]}
+                    </span>
+                  ) : null;
+                })}
                 {hud.buffAttackFloors > 0 && <span>+25% DMG ({hud.buffAttackFloors}F)</span>}
                 {hud.buffSpeedFloors > 0 && <span>+20% SPD ({hud.buffSpeedFloors}F)</span>}
               </div>
@@ -239,6 +256,17 @@ export function GameHud({
             <div className="flex flex-wrap justify-end gap-1.5">
               <button
                 type="button"
+                onClick={() => onOpenModal('BOUNTY')}
+                className="ghost-wood-button rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <ScrollText className="w-3.5 h-3.5 text-[#ffe082]" />
+                Bounties
+                {hud.bounties.some((b) => !b.claimed && b.progress >= b.target) && (
+                  <span className="w-2 h-2 rounded-full bg-[#ffe066] inline-block" />
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => onOpenModal('BLACKSMITH')}
                 className="ghost-wood-button rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
@@ -270,6 +298,21 @@ export function GameHud({
           )}
         </div>
       </div>
+
+      {/* Boss Entrance Banner */}
+      {hud.bossIntro && (
+        <div className="pointer-events-none flex justify-center">
+          <div className="wood-panel rounded-xl px-6 py-3 border-2 border-[#f2c14e]/85 text-center shadow-[0_12px_36px_rgba(0,0,0,0.8)] animate-pulse">
+            <div className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#f2c96b]">
+              Floor {hud.bossIntro.floor} Guardian
+            </div>
+            <div className="font-display text-2xl sm:text-3xl font-bold text-[#fff2d6] tracking-wide mt-0.5">
+              {hud.bossIntro.name}
+            </div>
+            <div className="text-xs text-[#e0c49a] mt-0.5">{hud.bossIntro.subtitle}</div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Area: Boss Bar, Context Prompt, Wooden Hotbar */}
       <div className="flex flex-col items-center gap-2">

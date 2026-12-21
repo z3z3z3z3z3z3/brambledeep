@@ -58,6 +58,7 @@ export interface ThreeRenderState {
   playerFlashTimer: number;
   armorTier: number;
   swordTier: number;
+  bossIntroPct?: number;
   shakeX: number;
   shakeY: number;
 }
@@ -1489,7 +1490,7 @@ export class ThreeWorldRenderer {
     this.cameraInitialized = false;
   }
 
-  private syncProps(props: WorldProp[], plots: CropPlot[], time: number): void {
+  private syncProps(props: WorldProp[], plots: CropPlot[], time: number, dt: number): void {
     const aliveIds = new Set<number>();
 
     for (const p of props) {
@@ -1515,8 +1516,13 @@ export class ThreeWorldRenderer {
         entry.group.position.set(entry.baseX, 0, entry.baseZ);
       }
 
-      // Gently sway camp trees & flicker brazier/forge flames
-      if (p.type === 'TREE' || p.type === 'SCONCE' || p.type === 'ANVIL') {
+      const npcChar = entry.group.userData.animChar as AnimatedCharRig | undefined;
+      if (npcChar) {
+        npcChar.update(dt);
+      }
+
+      // Gently sway camp trees, flicker flames, and bob NPC quest markers
+      if (p.type === 'TREE' || p.type === 'SCONCE' || p.type === 'ANVIL' || p.type.startsWith('NPC_')) {
         for (const child of entry.group.children) {
           if (child.userData.sway) {
             const ph = Number(child.userData.swayPhase || 0);
@@ -1528,6 +1534,9 @@ export class ThreeWorldRenderer {
             const flick = 1 + Math.sin(time * 14 + ph) * 0.16 + Math.cos(time * 23 + ph) * 0.08;
             child.scale.y = baseSy * flick;
             child.rotation.z = Math.sin(time * 11 + ph) * 0.09;
+          } else if (child.userData.npcMarker) {
+            child.position.y = 1.78 + Math.sin(time * 3.6 + p.id) * 0.08;
+            child.rotation.y += dt * 2.2;
           }
         }
       }
@@ -1819,8 +1828,10 @@ export class ThreeWorldRenderer {
         vis.body.position.y = 0;
       }
 
-      // Hit flash emissive pulse
+      // Hit flash, telegraph, chill & burn emissive tints
       const flashing = e.flashTimer > 0;
+      const chilled = (e.chillTimer ?? 0) > 0;
+      const burning = (e.burnTimer ?? 0) > 0;
       for (const bm of vis.baseMaterials) {
         if (flashing) {
           bm.mat.emissive.copy(_whiteColor);
@@ -1828,6 +1839,12 @@ export class ThreeWorldRenderer {
         } else if (e.state === 'TELEGRAPH') {
           bm.mat.emissive.setHex(0xff3824);
           bm.mat.emissiveIntensity = 0.35 + Math.sin(t * 30) * 0.2;
+        } else if (chilled) {
+          bm.mat.emissive.setHex(0x52d4ff);
+          bm.mat.emissiveIntensity = 0.42;
+        } else if (burning) {
+          bm.mat.emissive.setHex(0xff6a1f);
+          bm.mat.emissiveIntensity = 0.46 + Math.sin(t * 18) * 0.14;
         } else {
           bm.mat.emissive.copy(bm.origEmissive);
           bm.mat.emissiveIntensity = bm.origIntensity;
@@ -1971,9 +1988,27 @@ export class ThreeWorldRenderer {
       let entry = this.projMap.get(p.id);
       if (!entry) {
         let obj: THREE.Mesh;
-        if (p.kind === 'ARROW') {
-          const mat = new THREE.MeshStandardMaterial({ color: 0xf2e3c6, roughness: 0.4, emissive: 0xffd27a, emissiveIntensity: 0.35 });
+        if (p.kind === 'ARROW' || p.kind === 'ICE_LANCE') {
+          const mat = new THREE.MeshStandardMaterial({
+            color: p.kind === 'ICE_LANCE' ? 0xbef4ff : 0xf2e3c6,
+            roughness: p.kind === 'ICE_LANCE' ? 0.15 : 0.4,
+            emissive: p.kind === 'ICE_LANCE' ? 0x3ec8ff : 0xffd27a,
+            emissiveIntensity: p.kind === 'ICE_LANCE' ? 0.85 : 0.35,
+          });
           obj = new THREE.Mesh(sharedArrowGeo, mat);
+          if (p.kind === 'ICE_LANCE') obj.scale.set(1.45, 1.45, 1.6);
+        } else if (p.kind === 'CRESCENT_WAVE') {
+          const mat = new THREE.MeshBasicMaterial({
+            color: p.color || 0xffe478,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.92,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          obj = new THREE.Mesh(this.slashArcGeo, mat);
+          obj.rotation.x = -Math.PI / 2;
+          obj.scale.set(0.68, 0.68, 1);
         } else {
           const mat = new THREE.MeshBasicMaterial({ color: p.color || 0xff7733 });
           obj = new THREE.Mesh(sharedDropSphereGeo, mat);
@@ -1985,8 +2020,10 @@ export class ThreeWorldRenderer {
         this.projMap.set(p.id, entry);
       }
       entry.obj.position.set(p.x * UNIT_SCALE, 0.62, p.y * UNIT_SCALE);
-      if (p.kind === 'ARROW') {
+      if (p.kind === 'ARROW' || p.kind === 'ICE_LANCE') {
         entry.obj.rotation.y = Math.atan2(p.vx, p.vy);
+      } else if (p.kind === 'CRESCENT_WAVE') {
+        entry.obj.rotation.z = -Math.atan2(p.vy, p.vx);
       }
     }
     for (const [id, entry] of this.projMap.entries()) {
@@ -1997,7 +2034,7 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // 4) Ground Hazard Telegraphs
+    // 4) Ground Hazard Telegraphs & Lingering Blizzards
     const aliveHaz = new Set<number>();
     for (const h of state.hazards) {
       aliveHaz.add(h.id);
@@ -2007,7 +2044,13 @@ export class ThreeWorldRenderer {
         const r = h.radius * UNIT_SCALE;
         const fill = new THREE.Mesh(
           sharedDiscGeo,
-          new THREE.MeshBasicMaterial({ color: h.color, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }),
+          new THREE.MeshBasicMaterial({
+            color: h.color,
+            transparent: true,
+            opacity: h.kind === 'BLIZZARD' ? 0.3 : 0.25,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
         );
         const rim = new THREE.Mesh(
           sharedRingGeo,
@@ -2025,10 +2068,15 @@ export class ThreeWorldRenderer {
         this.hazardMap.set(h.id, g);
       }
       g.position.set(h.x * UNIT_SCALE, 0, h.y * UNIT_SCALE);
-      const pct = Math.min(1, h.timer / Math.max(0.01, h.duration));
       const r = g.userData.r as number;
       (g.userData.rim as THREE.Mesh).scale.set(r, r, 1);
-      (g.userData.fill as THREE.Mesh).scale.set(r * pct, r * pct, 1);
+      if (h.kind === 'BLIZZARD') {
+        const pulse = 0.92 + Math.sin(state.time * 6 + h.id) * 0.08;
+        (g.userData.fill as THREE.Mesh).scale.set(r * pulse, r * pulse, 1);
+      } else {
+        const pct = Math.min(1, h.timer / Math.max(0.01, h.duration));
+        (g.userData.fill as THREE.Mesh).scale.set(r * pct, r * pct, 1);
+      }
     }
     for (const [id, g] of this.hazardMap.entries()) {
       if (!aliveHaz.has(id)) {
@@ -2249,7 +2297,7 @@ export class ThreeWorldRenderer {
       this.grassTuftMesh.instanceMatrix.needsUpdate = true;
     }
 
-    this.syncProps(state.props, state.plots, state.time);
+    this.syncProps(state.props, state.plots, state.time, state.dt);
     this.syncPlayer(state);
     this.syncEnemies(state);
     this.syncDynamicEntities(state);
@@ -2279,17 +2327,18 @@ export class ThreeWorldRenderer {
     }
     this.moteMesh.instanceMatrix.needsUpdate = true;
 
-    // Smooth angled top-down diorama camera follow
+    // Smooth angled top-down diorama camera follow + dramatic boss intro zoom
+    const introZoom = state.bossIntroPct && state.bossIntroPct > 0 ? 1 - Math.sin(state.bossIntroPct * Math.PI) * 0.13 : 1;
     if (!this.cameraInitialized) {
       _camLookTarget.set(tx, 0.35, tz);
-      this.camera.position.set(tx + _camOffset.x, _camOffset.y, tz + _camOffset.z);
+      this.camera.position.set(tx + _camOffset.x, _camOffset.y * introZoom, tz + _camOffset.z * introZoom);
       this.cameraInitialized = true;
     } else {
       _camLookTarget.x = THREE.MathUtils.damp(_camLookTarget.x, tx, 9.5, state.dt);
       _camLookTarget.z = THREE.MathUtils.damp(_camLookTarget.z, tz, 9.5, state.dt);
       const goalX = _camLookTarget.x + _camOffset.x + state.shakeX * UNIT_SCALE * 1.4;
-      const goalY = _camOffset.y;
-      const goalZ = _camLookTarget.z + _camOffset.z + state.shakeY * UNIT_SCALE * 1.4;
+      const goalY = _camOffset.y * introZoom;
+      const goalZ = _camLookTarget.z + _camOffset.z * introZoom + state.shakeY * UNIT_SCALE * 1.4;
       this.camera.position.set(goalX, goalY, goalZ);
     }
     this.camera.lookAt(_camLookTarget);
