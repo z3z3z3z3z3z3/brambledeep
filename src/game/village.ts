@@ -104,6 +104,7 @@ export function createVillageMap(): VillageMap {
     label: 'TRAINING_DUMMY',
   });
   addProp('SIGN', 10.2, 3.3, 1, 1, true, { label: 'MINE_SIGN' });
+  addProp('CAMPFIRE', 9.2, 7.3, 1, 1, true, { label: 'CAMPFIRE' });
 
   // Friendly Village Camp NPCs beside Forge, Garden, and Mine Entrance
   addProp('NPC_BLACKSMITH', 18.6, 5.7, 0.9, 0.9, true, { label: 'BLACKSMITH' });

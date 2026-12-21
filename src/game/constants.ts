@@ -1,4 +1,4 @@
-import { BiomeId, BountyState, CropId, NpcRole, PerkDef, RelicDef, SaveData } from './types';
+import { BiomeId, BoonDef, BountyState, CropId, CursedPactDef, NpcRole, PeddlerOffer, PerkDef, RelicDef, SaveData } from './types';
 
 export const TILE_SIZE = 48; // 16px art scaled 3x
 
@@ -347,6 +347,202 @@ export const INITIAL_SAVE: SaveData = {
   bounties: createInitialBounties(),
   endlessUnlocked: false,
 };
+
+export const BOON_POOL: BoonDef[] = [
+  {
+    id: 'storm_chain',
+    patron: 'Stormheart',
+    name: 'Tempest Edge',
+    desc: 'Sword hits arc crackling lightning to up to 2 nearby foes.',
+    statHint: 'Chain Zap',
+    accent: '#63d7ff',
+  },
+  {
+    id: 'storm_dash',
+    patron: 'Stormheart',
+    name: 'Thunder Dash',
+    desc: 'Dashing calls down static bolts on foes along your wake.',
+    statHint: 'Dash Bolt',
+    accent: '#63d7ff',
+  },
+  {
+    id: 'storm_spin',
+    patron: 'Stormheart',
+    name: 'Cyclone Surge',
+    desc: 'Whirlwind spins gain +25% radius and fire storm arcs.',
+    statHint: '+Spin & Zap',
+    accent: '#63d7ff',
+  },
+  {
+    id: 'cinder_trail',
+    patron: 'Cinderforge',
+    name: 'Cinder Wake',
+    desc: 'Dashing leaves an explosive ember mine that ignites foes.',
+    statHint: 'Dash Blast',
+    accent: '#ff7d45',
+  },
+  {
+    id: 'cinder_nova',
+    patron: 'Cinderforge',
+    name: 'Pyre Burst',
+    desc: 'Slain enemies erupt in an ember shockwave, burning neighbors.',
+    statHint: 'Kill Nova',
+    accent: '#ff7d45',
+  },
+  {
+    id: 'cinder_split',
+    patron: 'Cinderforge',
+    name: 'Searing Volley',
+    desc: 'Arrows & Dash-Strikes ignite foes for heavy burn damage.',
+    statHint: '+Ignite DMG',
+    accent: '#ff7d45',
+  },
+  {
+    id: 'frost_shatter',
+    patron: 'Glaciervein',
+    name: 'Rime Shatter',
+    desc: 'Chilled enemies take +25% melee damage and burst on death.',
+    statHint: '+25% vs Chill',
+    accent: '#98e9ff',
+  },
+  {
+    id: 'frost_aura',
+    patron: 'Glaciervein',
+    name: 'Glacial Ward',
+    desc: 'Dashing emits a frost pulse that slows and chills nearby foes.',
+    statHint: 'Dash Chill',
+    accent: '#98e9ff',
+  },
+  {
+    id: 'frost_cast',
+    patron: 'Glaciervein',
+    name: 'Hoarfrost Edge',
+    desc: 'Dash-Strikes launch piercing ice lances downrange.',
+    statHint: 'Ice Lance',
+    accent: '#98e9ff',
+  },
+];
+
+export const CURSED_PACTS: CursedPactDef[] = [
+  {
+    id: 'pact_glass_cannon',
+    name: 'Pact of Ruin',
+    upside: '+45% Weapon & Bow Damage',
+    downside: '+25% Damage Taken from hits',
+    accent: '#e05368',
+  },
+  {
+    id: 'pact_greed',
+    name: 'Pact of Avarice',
+    upside: '+65% Gold & +1 Extra Ore Vein Loot',
+    downside: 'Healing restores 30% less HP',
+    accent: '#f0b849',
+  },
+  {
+    id: 'pact_fury',
+    name: 'Pact of Bloodlust',
+    upside: '+22% Attack Speed & Dash-Strike Crit +18%',
+    downside: '-20% Max HP for this delve',
+    accent: '#c94be0',
+  },
+];
+
+export function createPeddlerOffers(floor: number): PeddlerOffer[] {
+  const randomBoon = BOON_POOL[Math.floor(Math.random() * BOON_POOL.length)];
+  return [
+    {
+      id: 'peddler_tonic',
+      kind: 'TONIC',
+      name: 'Berry Tonic',
+      desc: 'Refills +1 portable Berry Tonic for emergencies.',
+      costGold: 35 + floor * 3,
+      sold: false,
+      accent: '#e65345',
+    },
+    {
+      id: 'peddler_bombs',
+      kind: 'BOMB',
+      name: 'Satchel of Bombs',
+      desc: 'Stock +2 Mining Bombs to crack stone & crowds.',
+      costGold: 40 + floor * 3,
+      sold: false,
+      accent: '#f09348',
+    },
+    {
+      id: 'peddler_boon',
+      kind: 'BOON',
+      name: `Scroll: ${randomBoon.name}`,
+      desc: `${randomBoon.patron} — ${randomBoon.desc}`,
+      costGold: 90 + floor * 6,
+      sold: false,
+      accent: randomBoon.accent,
+    },
+    {
+      id: 'peddler_heart',
+      kind: 'MAX_HP',
+      name: 'Heartstone Draught',
+      desc: 'Grants +20 Max HP and restores 35 HP immediately.',
+      costGold: 65 + floor * 5,
+      sold: false,
+      accent: '#6ed48f',
+    },
+  ];
+}
+
+export function getNpcBanter(role: NpcRole, save: SaveData, hpPct: number, randomPick = false): string {
+  const lines: string[] = [];
+  if (role === 'BLACKSMITH') {
+    if (hpPct < 0.45) lines.push('You look battered! Sit by the hearth fire or step into your cottage first.');
+    if (save.bossesDefeated.includes('BOSS_CINDER_COLOSSUS')) {
+      lines.push('Even the Cinder Colossus fell to your steel—the forge sings your name tonight!');
+    } else if (save.bossesDefeated.includes('BOSS_SLIME_KING')) {
+      lines.push('Saw the moss-crown dent on your blade. Frost ore down on Floor 4 will temper it sharper.');
+    }
+    if (save.oreCopper + save.oreIron + save.oreFrost + save.oreEmber >= 4) {
+      lines.push('Hear that anvil ring? Your satchel is heavy with ore—let me hammer out an upgrade.');
+    }
+    if (save.swordTier >= 3) {
+      lines.push('Fine balance on that blade now. Have you tried testing a Dash-Strike on the training dummy?');
+    }
+    lines.push(
+      'Copper warms quick, iron holds an edge, and ember stone remembers fire.',
+      'Give me raw ore and coin—I will give you steel that splits carapace.',
+    );
+  } else if (role === 'HERBALIST') {
+    const readyCount = save.plots.filter((p) => p.ready).length;
+    if (readyCount > 0) {
+      lines.push(`Your garden beds are bursting! ${readyCount} harvest${readyCount > 1 ? 's' : ''} ready to pluck.`);
+    }
+    if (hpPct < 0.5) {
+      lines.push('Hold still—drink a Sunberry tonic or warm up by the campfire before descending.');
+    }
+    if (save.bestFloor >= 4) {
+      lines.push('Watch for healing crystals in the deep halls, and never step on iron floor grates without looking.');
+    }
+    lines.push(
+      'Ironroot roots deep; steep it right and your sword arm will not tire.',
+      'The glowing mushrooms in the mines hum louder whenever a Boon Shrine wakes nearby.',
+    );
+  } else {
+    if (save.bounties.some((b) => !b.claimed && b.progress >= b.target)) {
+      lines.push('You have a completed bounty slip waiting! Step closer and collect your coin.');
+    }
+    if (save.bestFloor >= 6) {
+      lines.push('Crew spotted a shadowy Peddler pitching lantern-camp past Floor 2—bring extra gold.');
+    }
+    if (save.bestFloor === 0) {
+      lines.push('First shift in Brambledeep? Clear out the slimes on Floor 1 and watch for glowing shrines.');
+    }
+    lines.push(
+      'Red barrels down in the tunnels hold blasting powder—clip one from afar when enemies crowd it.',
+      'Cursed altars offer fierce power, though the cavern always extracts a toll.',
+    );
+  }
+  if (randomPick) {
+    return lines[Math.floor(Math.random() * lines.length)];
+  }
+  return lines[0];
+}
 
 export function xpForLevel(level: number): number {
   return 70 + (level - 1) * 55;

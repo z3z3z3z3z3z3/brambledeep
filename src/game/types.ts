@@ -7,7 +7,10 @@ export type ActiveModal =
   | 'ELEVATOR'
   | 'LEVEL_UP'
   | 'CONTROLS'
-  | 'BOUNTY';
+  | 'BOUNTY'
+  | 'BOON_SHRINE'
+  | 'PEDDLER'
+  | 'CURSED_ALTAR';
 
 export type BiomeId = 'MOSS_MINES' | 'FROST_CAVERN' | 'EMBER_CORE';
 
@@ -31,6 +34,13 @@ export type TileType =
 export type PropType =
   | 'CRATE'
   | 'BARREL'
+  | 'EXPLOSIVE_BARREL'
+  | 'SPIKE_TRAP'
+  | 'CRYSTAL_HEAL'
+  | 'BOON_SHRINE'
+  | 'TRIAL_ALTAR'
+  | 'PEDDLER'
+  | 'CURSED_ALTAR'
   | 'ORE_COPPER'
   | 'ORE_IRON'
   | 'ORE_FROST'
@@ -42,6 +52,7 @@ export type PropType =
   | 'LADDER_DOWN'
   | 'LADDER_UP'
   | 'SCONCE'
+  | 'CAMPFIRE'
   | 'TREE'
   | 'BUSH'
   | 'FLOWERS'
@@ -147,7 +158,7 @@ export interface RoomRect {
   h: number;
   centerX: number;
   centerY: number;
-  kind: 'START' | 'COMBAT' | 'TREASURE' | 'BOSS' | 'EXIT';
+  kind: 'START' | 'COMBAT' | 'TREASURE' | 'BOSS' | 'EXIT' | 'SHRINE' | 'CHALLENGE' | 'SHOP';
   explored: boolean;
 }
 
@@ -165,6 +176,8 @@ export interface WorldProp {
   shakeTimer: number;
   plotIndex?: number;
   label?: string;
+  used?: boolean;
+  trapPhase?: number;
 }
 
 export interface Enemy {
@@ -317,6 +330,77 @@ export interface PerkDef {
   accent: string;
 }
 
+export type BoonPatron = 'Stormheart' | 'Cinderforge' | 'Glaciervein';
+
+export interface BoonDef {
+  id: string;
+  patron: BoonPatron;
+  name: string;
+  desc: string;
+  statHint: string;
+  accent: string;
+}
+
+export interface CursedPactDef {
+  id: string;
+  name: string;
+  upside: string;
+  downside: string;
+  accent: string;
+}
+
+export interface PeddlerOffer {
+  id: string;
+  kind: 'TONIC' | 'BOMB' | 'MAX_HP' | 'BOON' | 'REFILL';
+  name: string;
+  desc: string;
+  costGold: number;
+  sold: boolean;
+  accent: string;
+}
+
+export interface EnemyDeathGhost {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  rotY: number;
+  rotVel: number;
+  spinX: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface LightningArc {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface NpcBanterCallout {
+  role: NpcRole;
+  name: string;
+  text: string;
+  x: number;
+  y: number;
+  accent: string;
+}
+
+export interface DummyDpsInfo {
+  dps: number;
+  lastHit: number;
+  maxCrit: number;
+  active: boolean;
+}
+
 export interface RunStats {
   floor: number;
   kills: number;
@@ -388,10 +472,19 @@ export interface HudSnapshot {
   buffSpeedFloors: number;
   perks: string[];
   perkChoices: PerkDef[];
+  runBoons: string[];
+  boonChoices: BoonDef[];
+  cursedPacts: string[];
+  cursedChoices: CursedPactDef[];
+  peddlerOffers: PeddlerOffer[];
+  challengeActive: boolean;
+  challengeWave: number;
   relicsOwned: string[];
   equippedRelics: string[];
   bounties: BountyState[];
   activeNpcRole: NpcRole | null;
+  npcBanterLine: string;
+  dummyDps: DummyDpsInfo;
   endlessUnlocked: boolean;
   runStats: RunStats;
   comboCount: number;

@@ -24,11 +24,15 @@ interface ModalsProps {
   onToggleRelic: (id: string) => void;
   onClaimBounty: (id: string) => void;
   onSelectNpc: (role: NpcRole) => void;
+  onCycleBanter: () => void;
   onPlantCrop: (plotIndex: number, cropId: CropId) => void;
   onHarvestPlot: (plotIndex: number) => void;
   onEnterFloor: (floor: number) => void;
   onContinueEndless: () => void;
   onPickPerk: (id: string) => void;
+  onPickBoon: (id: string) => void;
+  onAcceptPact: (id: string) => void;
+  onBuyPeddler: (id: string) => void;
   onRetryFloor: () => void;
   onReturnToCamp: () => void;
   onSleep: () => void;
@@ -46,11 +50,15 @@ export function Modals({
   onToggleRelic,
   onClaimBounty,
   onSelectNpc,
+  onCycleBanter,
   onPlantCrop,
   onHarvestPlot,
   onEnterFloor,
   onContinueEndless,
   onPickPerk,
+  onPickBoon,
+  onAcceptPact,
+  onBuyPeddler,
   onRetryFloor,
   onReturnToCamp,
   onSleep: _onSleep,
@@ -337,6 +345,165 @@ export function Modals({
                 </div>
               </button>
             ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Boon Shrine Picker (3 Run Boons)
+  if (hud.activeModal === 'BOON_SHRINE') {
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/70">
+        <div className="parchment-panel rounded-xl p-6 w-full max-w-2xl space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="font-mono text-xs font-bold text-[#7d5228]">Ancient Cavern Blessing</div>
+              <h2 className="font-display text-3xl font-bold text-[#3a2415]">Shrine of the Deep</h2>
+              <p className="text-sm text-[#66452a] mt-0.5">
+                Accept one patron boon for this mine run.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseModal}
+              aria-label="Close Shrine"
+              className="p-1.5 rounded-md hover:bg-[#dfc598] text-[#593c23] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="grid sm:grid-cols-3 gap-3">
+            {hud.boonChoices.map((boon) => (
+              <button
+                key={boon.id}
+                type="button"
+                onClick={() => onPickBoon(boon.id)}
+                className="text-left rounded-lg p-4 bg-[#f9eed6] border-2 border-[#a88154] hover:border-[#d99b38] hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-3 cursor-pointer"
+              >
+                <div>
+                  <div className="font-mono text-[11px] font-bold" style={{ color: '#6b451f' }}>
+                    {boon.patron}
+                  </div>
+                  <div className="font-display text-base font-bold text-[#342114] mt-0.5">{boon.name}</div>
+                  <p className="text-xs text-[#614229] mt-1.5 leading-relaxed">{boon.desc}</p>
+                </div>
+                <div className="font-mono text-xs font-bold text-[#7c4814] tabular-nums">
+                  {boon.statHint}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Shadow Peddler Underground Shop Modal
+  if (hud.activeModal === 'PEDDLER') {
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/68">
+        <div className="parchment-panel rounded-xl p-5 sm:p-6 w-full max-w-lg space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-[#3a2415]">Shadow Peddler</h2>
+              <p className="text-xs text-[#66452a] mt-0.5 font-mono tabular-nums">
+                Lantern Caravan · Purse {hud.gold}g
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseModal}
+              aria-label="Leave Peddler"
+              className="p-1.5 rounded-md hover:bg-[#dfc598] text-[#593c23] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {hud.peddlerOffers.map((offer) => {
+              const canBuy = !offer.sold && hud.gold >= offer.costGold;
+              return (
+                <div
+                  key={offer.id}
+                  className="rounded-lg p-3.5 bg-[#f7ebd2] border border-[#c4a272] flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-display font-bold text-[#342114] text-sm">{offer.name}</div>
+                    <p className="text-xs text-[#614229] mt-0.5 leading-snug">{offer.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canBuy}
+                    onClick={() => onBuyPeddler(offer.id)}
+                    className="wood-button rounded-md px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer tabular-nums"
+                  >
+                    {offer.sold ? 'Sold' : `${offer.costGold}g`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Cursed Pact Altar Modal
+  if (hud.activeModal === 'CURSED_ALTAR') {
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/72">
+        <div className="parchment-panel rounded-xl p-6 w-full max-w-xl space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="font-mono text-xs font-bold text-[#7c231c]">Forbidden Bargain</div>
+              <h2 className="font-display text-3xl font-bold text-[#3a2415]">Cursed Pact Altar</h2>
+              <p className="text-sm text-[#66452a] mt-0.5">
+                Trade safety for power during this delve, or refuse the altar.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseModal}
+              aria-label="Leave Altar"
+              className="p-1.5 rounded-md hover:bg-[#dfc598] text-[#593c23] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            {hud.cursedChoices.map((pact) => (
+              <div
+                key={pact.id}
+                className="rounded-lg p-4 bg-[#f7ebd2] border-2 border-[#a88154] flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="font-display text-base font-bold text-[#342114]">{pact.name}</div>
+                  <div className="text-xs font-semibold text-[#2d6931]">+ {pact.upside}</div>
+                  <div className="text-xs font-semibold text-[#8f241e]">− {pact.downside}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onAcceptPact(pact.id)}
+                  className="wood-button rounded-md py-2 text-xs font-bold cursor-pointer"
+                >
+                  Accept Pact
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onCloseModal}
+              className="ghost-wood-button rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              Leave Altar
+            </button>
           </div>
         </div>
       </div>
@@ -659,8 +826,17 @@ export function Modals({
             ))}
           </div>
 
-          <div className="rounded-lg p-3 bg-[#ebd6b0] border border-[#c4a272] text-sm text-[#4a301c] italic">
-            “{npc.greeting}”
+          <div className="rounded-lg p-3 bg-[#ebd6b0] border border-[#c4a272] flex items-center justify-between gap-3">
+            <p className="text-sm text-[#4a301c] italic">
+              “{hud.npcBanterLine || npc.greeting}”
+            </p>
+            <button
+              type="button"
+              onClick={onCycleBanter}
+              className="ghost-wood-button rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Chat
+            </button>
           </div>
 
           <div className="space-y-2.5">

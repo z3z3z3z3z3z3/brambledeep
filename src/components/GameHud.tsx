@@ -10,7 +10,7 @@ import {
   VolumeX,
   Wind,
 } from 'lucide-react';
-import { RELICS } from '../game/constants';
+import { BOON_POOL, CURSED_PACTS, RELICS } from '../game/constants';
 import { pixelAtlas } from '../game/pixelAtlas';
 import { EnemyKind, HudSnapshot, ToolSlot } from '../game/types';
 
@@ -170,7 +170,7 @@ export function GameHud({
           </div>
         </div>
 
-        {/* Top-Center: Location / Objective / Toast */}
+        {/* Top-Center: Location / Objective / Trial / Dummy DPS / Toast */}
         <div className="hidden md:flex flex-col items-center gap-2">
           <div className="wood-panel rounded-lg px-4 py-1.5 flex items-center gap-3 text-sm whitespace-nowrap">
             <span className="font-display font-semibold text-[#f8e9cb]">{hud.biomeName}</span>
@@ -187,6 +187,51 @@ export function GameHud({
               </>
             )}
           </div>
+
+          {hud.mode === 'DUNGEON' && hud.challengeActive && (
+            <div className="wood-panel rounded-md px-3.5 py-1 text-xs font-semibold text-[#ff9f6e] border border-[#c94b36] tabular-nums">
+              Trial of Blood · Wave {hud.challengeWave} of 2
+            </div>
+          )}
+
+          {hud.mode === 'VILLAGE' && hud.dummyDps.active && (
+            <div className="wood-panel rounded-md px-3.5 py-1.5 flex items-center gap-2.5 font-mono text-xs text-[#f7e7c8] tabular-nums whitespace-nowrap">
+              <span className="font-sans font-semibold text-[#f2c96b]">Training Dummy</span>
+              <span className="text-[#8c643f]">·</span>
+              <span>DPS {hud.dummyDps.dps}</span>
+              <span className="text-[#8c643f]">·</span>
+              <span>Last {hud.dummyDps.lastHit}</span>
+              <span className="text-[#8c643f]">·</span>
+              <span className="text-[#ffd54f]">Max Crit {hud.dummyDps.maxCrit}</span>
+            </div>
+          )}
+
+          {hud.mode === 'DUNGEON' && (hud.runBoons.length > 0 || hud.cursedPacts.length > 0) && (
+            <div className="wood-panel rounded-md px-3 py-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 max-w-md text-[11px] font-mono">
+              {hud.runBoons.map((id, idx) => {
+                const boon = BOON_POOL.find((b) => b.id === id);
+                if (!boon) return null;
+                return (
+                  <span key={`${id}-${idx}`} title={`${boon.patron}: ${boon.desc}`} style={{ color: boon.accent }}>
+                    {boon.name}
+                  </span>
+                );
+              })}
+              {hud.cursedPacts.map((id, idx) => {
+                const pact = CURSED_PACTS.find((p) => p.id === id);
+                if (!pact) return null;
+                return (
+                  <span
+                    key={`${id}-${idx}`}
+                    title={`${pact.upside} / ${pact.downside}`}
+                    className="text-[#ff8f9b]"
+                  >
+                    {pact.name}
+                  </span>
+                );
+              })}
+            </div>
+          )}
 
           {hud.comboCount >= 2 && hud.mode === 'DUNGEON' && (
             <div className="font-display text-sm font-bold text-[#ffd54f] drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
@@ -262,7 +307,7 @@ export function GameHud({
                 <ScrollText className="w-3.5 h-3.5 text-[#ffe082]" />
                 Bounties
                 {hud.bounties.some((b) => !b.claimed && b.progress >= b.target) && (
-                  <span className="w-2 h-2 rounded-full bg-[#ffe066] inline-block" />
+                  <span className="font-mono text-[10px] font-bold text-[#ffe066]">· Ready</span>
                 )}
               </button>
               <button

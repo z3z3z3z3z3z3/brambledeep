@@ -20,7 +20,9 @@ import {
   BombEntity,
   CropPlot,
   Enemy,
+  EnemyDeathGhost,
   HazardZone,
+  LightningArc,
   LootDrop,
   Particle,
   Projectile,
@@ -38,6 +40,8 @@ export interface ThreeRenderState {
   tiles: TileType[][];
   props: WorldProp[];
   enemies: Enemy[];
+  dyingEnemies: EnemyDeathGhost[];
+  lightningArcs: LightningArc[];
   drops: LootDrop[];
   bombs: BombEntity[];
   projectiles: Projectile[];
@@ -314,6 +318,38 @@ function makeWaterShaderMaterial(): THREE.ShaderMaterial {
         float spec = pow(clamp(sin(vWorldXZ.x * 5.2 + uTime * 2.8) * cos(vWorldXZ.y * 4.7 - uTime * 2.2), 0.0, 1.0), 10.0);
         col += vec3(0.95, 0.98, 1.0) * spec * 0.48;
         gl_FragColor = vec4(col, 0.88);
+      }
+    `,
+  });
+}
+
+function makeLavaShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vWorldXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXZ = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vWorldXZ;
+      void main() {
+        vec2 p = vWorldXZ * 0.55;
+        float f1 = sin(p.x * 2.1 + uTime * 0.85) * cos(p.y * 1.9 - uTime * 0.65);
+        float f2 = sin((p.x + p.y) * 2.8 - uTime * 1.15);
+        float vein = pow(clamp((f1 + f2) * 0.35 + 0.55, 0.0, 1.0), 3.2);
+        vec3 crust = vec3(0.08, 0.03, 0.04);
+        vec3 magma = vec3(0.95, 0.25, 0.04);
+        vec3 hot = vec3(1.35, 0.78, 0.22);
+        vec3 col = mix(crust, magma, smoothstep(0.18, 0.62, vein));
+        col = mix(col, hot, smoothstep(0.65, 0.96, vein));
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
@@ -601,10 +637,12 @@ function disposeObjectTree(root: THREE.Object3D): void {
 }
 
 function getPlotSignature(p: WorldProp, plots: CropPlot[]): string {
-  if (p.type !== 'GARDEN_PLOT' || p.plotIndex === undefined) return '';
-  const pl = plots[p.plotIndex];
-  if (!pl) return 'empty';
-  return `${pl.cropId ?? 'none'}:${pl.ready ? 1 : 0}`;
+  if (p.type === 'GARDEN_PLOT' && p.plotIndex !== undefined) {
+    const pl = plots[p.plotIndex];
+    if (!pl) return 'empty';
+    return `${pl.cropId ?? 'none'}:${pl.ready ? 1 : 0}`;
+  }
+  return p.used ? 'used' : 'active';
 }
 
 export class ThreeWorldRenderer {
@@ -677,7 +715,10 @@ export class ThreeWorldRenderer {
   private cameraInitialized = false;
   private waterMeshes: THREE.Mesh[] = [];
   private waterShaderMat: THREE.ShaderMaterial | null = null;
+  private lavaShaderMat: THREE.ShaderMaterial | null = null;
   private lightShaftMats: THREE.ShaderMaterial[] = [];
+  private lightningLines: Array<{ line: THREE.Line; mat: THREE.LineBasicMaterial; posAttr: THREE.BufferAttribute }> = [];
+  private deathMeshMap = new Map<number, THREE.Mesh>();
   private contactShadowMesh: THREE.InstancedMesh;
   private static readonly MAX_CONTACT_SHADOWS = 140;
   private grassTuftMesh: THREE.InstancedMesh | null = null;
@@ -900,6 +941,25 @@ export class ThreeWorldRenderer {
     this.contactShadowMesh.frustumCulled = false;
     this.scene.add(this.contactShadowMesh);
 
+    // Pre-allocated jagged 3D lightning bolt line pool (zero runtime geo allocations)
+    for (let i = 0; i < 10; i++) {
+      const pts = new Float32Array(7 * 3);
+      const geo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(pts, 3);
+      geo.setAttribute('position', posAttr);
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x7ae8ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.visible = false;
+      line.frustumCulled = false;
+      this.scene.add(line);
+      this.lightningLines.push({ line, mat, posAttr });
+    }
+
     // Subtle restrained HDR Bloom + Hades Filmic Split-Tone Grading on hardware WebGL
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
@@ -973,8 +1033,14 @@ export class ThreeWorldRenderer {
     this.bombMap.clear();
     this.projMap.clear();
     this.hazardMap.clear();
+    for (const dm of this.deathMeshMap.values()) {
+      this.dynamicGroup.remove(dm);
+      disposeObjectTree(dm);
+    }
+    this.deathMeshMap.clear();
     this.waterMeshes = [];
     this.waterShaderMat = null;
+    this.lavaShaderMat = null;
     this.lightShaftMats = [];
     this.grassTuftMesh = null;
     this.grassTuftSeeds = [];
@@ -1114,11 +1180,17 @@ export class ThreeWorldRenderer {
       outerMesh.userData.disposeMat = true;
       this.mapGroup.add(outerMesh);
     } else {
-      const apronMat = new THREE.MeshStandardMaterial({
-        color: biome.id === 'FROST_CAVERN' ? 0x0b121e : biome.id === 'EMBER_CORE' ? 0x160b10 : 0x0c1014,
-        roughness: 0.98,
-        metalness: 0.0,
-      });
+      let apronMat: THREE.Material;
+      if (biome.id === 'EMBER_CORE') {
+        this.lavaShaderMat = makeLavaShaderMaterial();
+        apronMat = this.lavaShaderMat;
+      } else {
+        apronMat = new THREE.MeshStandardMaterial({
+          color: biome.id === 'FROST_CAVERN' ? 0x0b121e : 0x0c1014,
+          roughness: 0.98,
+          metalness: 0.0,
+        });
+      }
       const apronGeo = new THREE.PlaneGeometry(140, 140);
       const apronMesh = new THREE.Mesh(apronGeo, apronMat);
       apronMesh.rotation.x = -Math.PI / 2;
@@ -1509,6 +1581,26 @@ export class ThreeWorldRenderer {
               ry: r * 0.6,
             });
           }
+          // Chamfered diagonal inside-corner rock buttresses to soften grid corners organically
+          const corners: Array<[number, number, number, number]> = [
+            [1, 1, 0.96, 0.96],
+            [-1, 1, 0.04, 0.96],
+            [1, -1, 0.96, 0.04],
+            [-1, -1, 0.04, 0.04],
+          ];
+          for (const [dx, dy, ox, oz] of corners) {
+            if (isWalkableFloor(c + dx, r) && isWalkableFloor(c, r + dy) && isWalkableFloor(c + dx, r + dy)) {
+              rockOutcrops.push({
+                x: c + ox,
+                y: 0.68,
+                z: r + oz,
+                sx: 0.48,
+                sy: 1.28,
+                sz: 0.48,
+                ry: Math.PI / 4 + (c + r) * 0.3,
+              });
+            }
+          }
         }
       });
       wallInst.instanceMatrix.needsUpdate = true;
@@ -1548,6 +1640,65 @@ export class ThreeWorldRenderer {
         });
         voidInst.instanceMatrix.needsUpdate = true;
         this.mapGroup.add(voidInst);
+      }
+
+      // Biome signature floor-edge details (bioluminescent mushrooms in Moss Mines / ice spires in Frost Cavern)
+      if (inDungeon && biome.id !== 'EMBER_CORE') {
+        const decoSpots: Array<{ x: number; z: number; s: number; ry: number }> = [];
+        for (const { c, r } of buckets.WALL) {
+          if (r + 1 < rows && isWalkableFloor(c, r + 1) && (c * 29 + r * 11) % 4 === 0) {
+            decoSpots.push({
+              x: c + 0.28 + ((c * 3) % 4) * 0.14,
+              z: r + 1.14,
+              s: 0.75 + ((c + r) % 4) * 0.18,
+              ry: (c * 1.1 + r * 0.7) % Math.PI,
+            });
+          }
+        }
+        if (decoSpots.length > 0) {
+          if (biome.id === 'MOSS_MINES') {
+            const mushGeo = new THREE.ConeGeometry(0.14, 0.16, 7);
+            const mushMat = new THREE.MeshStandardMaterial({
+              color: 0x62f2b0,
+              emissive: 0x26d98c,
+              emissiveIntensity: 1.35,
+              roughness: 0.3,
+            });
+            const mushInst = new THREE.InstancedMesh(mushGeo, mushMat, decoSpots.length);
+            mushInst.userData.disposeGeo = true;
+            mushInst.userData.disposeMat = true;
+            decoSpots.forEach((ds, idx) => {
+              _vec3b.set(ds.x, 0.14 * ds.s, ds.z);
+              _quat.setFromEuler(_euler.set(0.12, ds.ry, -0.08));
+              _scaleVec.setScalar(ds.s);
+              _mat4.compose(_vec3b, _quat, _scaleVec);
+              mushInst.setMatrixAt(idx, _mat4);
+            });
+            mushInst.instanceMatrix.needsUpdate = true;
+            this.mapGroup.add(mushInst);
+          } else if (biome.id === 'FROST_CAVERN') {
+            const iceGeo = new THREE.OctahedronGeometry(0.16, 0);
+            const iceMat = new THREE.MeshStandardMaterial({
+              color: 0x99ecff,
+              emissive: 0x3ec8ff,
+              emissiveIntensity: 0.9,
+              roughness: 0.12,
+              metalness: 0.15,
+            });
+            const iceInst = new THREE.InstancedMesh(iceGeo, iceMat, decoSpots.length);
+            iceInst.userData.disposeGeo = true;
+            iceInst.userData.disposeMat = true;
+            decoSpots.forEach((ds, idx) => {
+              _vec3b.set(ds.x, 0.24 * ds.s, ds.z);
+              _quat.setFromEuler(_euler.set(0.16, ds.ry, -0.14));
+              _scaleVec.set(ds.s * 0.72, ds.s * 1.9, ds.s * 0.72);
+              _mat4.compose(_vec3b, _quat, _scaleVec);
+              iceInst.setMatrixAt(idx, _mat4);
+            });
+            iceInst.instanceMatrix.needsUpdate = true;
+            this.mapGroup.add(iceInst);
+          }
+        }
       }
 
       // Hanging natural stalactites / moss vines / icicles / magma spikes on north rock faces
@@ -1655,6 +1806,7 @@ export class ThreeWorldRenderer {
         }
 
         const _localOff = new THREE.Vector3();
+        const hangingLanterns: Array<{ x: number; z: number }> = [];
         shaftFrames.forEach((f, idx) => {
           const half = f.span * 0.5 - 0.08;
           // Left & right timber uprights hugged against the rock walls (path center stays 100% open)
@@ -1687,12 +1839,43 @@ export class ThreeWorldRenderer {
           _scaleVec.set(f.span, 1, 1);
           _mat4.compose(_vec3b, _quat, _scaleVec);
           beamInst.setMatrixAt(idx, _mat4);
+
+          if (idx % 2 === 0) {
+            _localOff.set(half * 0.45, 0, 0).applyAxisAngle(_vec3.set(0, 1, 0), f.rotY);
+            hangingLanterns.push({ x: f.x + _localOff.x, z: f.z + _localOff.z });
+          }
         });
         postInst.instanceMatrix.needsUpdate = true;
         beamInst.instanceMatrix.needsUpdate = true;
         braceInst.instanceMatrix.needsUpdate = true;
         bracketInst.instanceMatrix.needsUpdate = true;
         this.mapGroup.add(postInst, beamInst, braceInst, bracketInst);
+
+        if (hangingLanterns.length > 0) {
+          const chainGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.34, 5);
+          const lanternGeo = new THREE.BoxGeometry(0.16, 0.22, 0.16);
+          const lanternMat = new THREE.MeshStandardMaterial({
+            color: 0xffd478,
+            emissive: 0xff8a24,
+            emissiveIntensity: 1.9,
+            roughness: 0.2,
+          });
+          const chainInst = new THREE.InstancedMesh(chainGeo, ironMat, hangingLanterns.length);
+          const lanternInst = new THREE.InstancedMesh(lanternGeo, lanternMat, hangingLanterns.length);
+          chainInst.userData.disposeGeo = true;
+          chainInst.userData.disposeMat = true;
+          lanternInst.userData.disposeGeo = true;
+          lanternInst.userData.disposeMat = true;
+          hangingLanterns.forEach((hl, i) => {
+            _mat4.makeTranslation(hl.x, 1.38, hl.z);
+            chainInst.setMatrixAt(i, _mat4);
+            _mat4.makeTranslation(hl.x, 1.15, hl.z);
+            lanternInst.setMatrixAt(i, _mat4);
+          });
+          chainInst.instanceMatrix.needsUpdate = true;
+          lanternInst.instanceMatrix.needsUpdate = true;
+          this.mapGroup.add(chainInst, lanternInst);
+        }
       }
 
       // 2) Rusted iron minecart rails & weathered wooden sleepers along straight corridor centerlines
@@ -1934,23 +2117,28 @@ export class ThreeWorldRenderer {
         npcChar.update(dt);
       }
 
-      // Gently sway camp trees, flicker flames, and bob NPC quest markers
-      if (p.type === 'TREE' || p.type === 'SCONCE' || p.type === 'ANVIL' || p.type.startsWith('NPC_')) {
-        for (const child of entry.group.children) {
-          if (child.userData.sway) {
-            const ph = Number(child.userData.swayPhase || 0);
-            child.rotation.z = Math.sin(time * 1.45 + ph) * 0.045;
-            child.rotation.x = Math.cos(time * 1.05 + ph) * 0.03;
-          } else if (child.userData.flame) {
-            const ph = Number(child.userData.phase || 0);
-            const baseSy = Number(child.userData.baseSy || 0.35);
-            const flick = 1 + Math.sin(time * 14 + ph) * 0.16 + Math.cos(time * 23 + ph) * 0.08;
-            child.scale.y = baseSy * flick;
-            child.rotation.z = Math.sin(time * 11 + ph) * 0.09;
-          } else if (child.userData.npcMarker) {
-            child.position.y = 1.78 + Math.sin(time * 3.6 + p.id) * 0.08;
-            child.rotation.y += dt * 2.2;
-          }
+      // Gently sway camp trees, flicker flames, animate spike traps, hover shrine sigils & NPC markers
+      for (const child of entry.group.children) {
+        if (child.userData.sway) {
+          const ph = Number(child.userData.swayPhase || 0);
+          child.rotation.z = Math.sin(time * 1.45 + ph) * 0.045;
+          child.rotation.x = Math.cos(time * 1.05 + ph) * 0.03;
+        } else if (child.userData.flame) {
+          const ph = Number(child.userData.phase || 0);
+          const baseSy = Number(child.userData.baseSy || 0.35);
+          const flick = 1 + Math.sin(time * 14 + ph) * 0.16 + Math.cos(time * 23 + ph) * 0.08;
+          child.scale.y = baseSy * flick;
+          child.rotation.z = Math.sin(time * 11 + ph) * 0.09;
+        } else if (child.userData.npcMarker) {
+          child.position.y = (p.type === 'PEDDLER' ? 1.62 : 1.78) + Math.sin(time * 3.6 + p.id) * 0.08;
+          child.rotation.y += dt * 2.2;
+        } else if (child.userData.shrineSigil) {
+          child.rotation.y += dt * (p.used ? 0.3 : 1.8);
+          child.position.y = (p.used ? 0.0 : Math.sin(time * 3.2 + p.id) * 0.08) + (p.type === 'CRYSTAL_HEAL' ? 0 : 1.2);
+        } else if (child.userData.spikeGroup && p.type === 'SPIKE_TRAP') {
+          const cycle = (time + (p.trapPhase ?? 0)) % 3.0;
+          const targetY = cycle >= 2.4 ? 0.04 : cycle >= 2.0 ? -0.14 : -0.32;
+          child.position.y = THREE.MathUtils.damp(child.position.y, targetY, 22, dt);
         }
       }
     }
@@ -1962,19 +2150,38 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Place pooled warm point lights on nearest sconces / anvil / ladder with smooth distance fade
+    // Place pooled warm point lights on nearest sconces / anvil / campfire / shrines / ladder
     const lightSources: Array<{ x: number; z: number; dist: number; col: number; intensity: number }> = [];
     const camPx = this.camera.position.x;
     const camPz = this.camera.position.z - _camOffset.z;
     for (const p of props) {
-      if (p.type === 'SCONCE' || p.type === 'ANVIL' || p.type === 'LADDER_DOWN') {
+      if (
+        p.type === 'SCONCE' ||
+        p.type === 'ANVIL' ||
+        p.type === 'CAMPFIRE' ||
+        p.type === 'LADDER_DOWN' ||
+        (!p.used && (p.type === 'BOON_SHRINE' || p.type === 'CRYSTAL_HEAL' || p.type === 'CURSED_ALTAR' || p.type === 'TRIAL_ALTAR'))
+      ) {
         const lx = (p.x + p.w * 0.5) * UNIT_SCALE;
         const lz = (p.y + p.h * 0.5) * UNIT_SCALE;
         const dist = Math.hypot(lx - camPx, lz - camPz);
         if (dist < 22) {
           const fade = dist <= 15 ? 1 : Math.max(0, 1 - (dist - 15) / 7);
-          const col = p.type === 'LADDER_DOWN' ? 0xffcf6e : p.type === 'ANVIL' ? 0xff7b2e : 0xff9a44;
-          const base = (p.type === 'LADDER_DOWN' ? 2.4 : p.type === 'ANVIL' ? 2.8 : 2.6) * fade;
+          const col =
+            p.type === 'LADDER_DOWN'
+              ? 0xffcf6e
+              : p.type === 'ANVIL' || p.type === 'CAMPFIRE'
+              ? 0xff7b2e
+              : p.type === 'BOON_SHRINE'
+              ? 0x6ce8ff
+              : p.type === 'CRYSTAL_HEAL'
+              ? 0x56f0b8
+              : p.type === 'CURSED_ALTAR'
+              ? 0xd04cff
+              : p.type === 'TRIAL_ALTAR'
+              ? 0xff4c29
+              : 0xff9a44;
+          const base = (p.type === 'CAMPFIRE' ? 3.2 : p.type === 'ANVIL' ? 2.8 : 2.5) * fade;
           lightSources.push({ x: lx, z: lz, dist, col, intensity: base });
         }
       }
@@ -2613,19 +2820,93 @@ export class ThreeWorldRenderer {
       pushHalo(pr.x * UNIT_SCALE, pr.y * UNIT_SCALE, 0.52, pr.color || 0xff9438);
     }
     for (const p of state.props) {
-      if (p.type === 'SCONCE') {
+      if (p.type === 'SCONCE' || p.type === 'CAMPFIRE') {
         const pulse = 1 + Math.sin(state.time * 10 + p.id) * 0.1;
-        pushHalo((p.x + p.w * 0.5) * UNIT_SCALE, (p.y + p.h * 0.5) * UNIT_SCALE, 1.45 * pulse, 0xff8a30);
+        pushHalo((p.x + p.w * 0.5) * UNIT_SCALE, (p.y + p.h * 0.5) * UNIT_SCALE, (p.type === 'CAMPFIRE' ? 1.85 : 1.45) * pulse, 0xff8a30);
       } else if (p.type === 'LADDER_DOWN') {
         const pulse = 1 + Math.sin(state.time * 4) * 0.12;
         pushHalo((p.x + p.w * 0.5) * UNIT_SCALE, (p.y + p.h * 0.5) * UNIT_SCALE, 1.65 * pulse, 0xffe066);
       } else if (p.type === 'ANVIL') {
         pushHalo((p.x + p.w * 0.5) * UNIT_SCALE - 0.55, (p.y + p.h * 0.5) * UNIT_SCALE + 0.3, 1.5, 0xff6e24);
+      } else if (!p.used && (p.type === 'BOON_SHRINE' || p.type === 'CRYSTAL_HEAL' || p.type === 'TRIAL_ALTAR' || p.type === 'CURSED_ALTAR')) {
+        const col =
+          p.type === 'BOON_SHRINE' ? 0x6ce8ff : p.type === 'CRYSTAL_HEAL' ? 0x56f0b8 : p.type === 'TRIAL_ALTAR' ? 0xff4c29 : 0xd04cff;
+        pushHalo((p.x + p.w * 0.5) * UNIT_SCALE, (p.y + p.h * 0.5) * UNIT_SCALE, 1.45, col);
       }
     }
     this.haloMesh.count = hCount;
     this.haloMesh.instanceMatrix.needsUpdate = true;
     if (this.haloMesh.instanceColor) this.haloMesh.instanceColor.needsUpdate = true;
+
+    // 8b) Dying Enemies Ragdoll Tumble Ghosts
+    const aliveGhosts = new Set<number>();
+    for (const dg of state.dyingEnemies) {
+      aliveGhosts.add(dg.id);
+      let dm = this.deathMeshMap.get(dg.id);
+      if (!dm) {
+        const col =
+          dg.kind === 'SLIME_GREEN'
+            ? 0x6cd950
+            : dg.kind === 'SLIME_FROST'
+            ? 0x6ee0ff
+            : dg.kind === 'SLIME_MAGMA'
+            ? 0xff702b
+            : dg.kind === 'BAT'
+            ? 0x614273
+            : dg.kind === 'ROCK_CRAB'
+            ? 0x918880
+            : dg.kind === 'ARCHER'
+            ? 0xd6cfc2
+            : dg.kind === 'SHAMAN'
+            ? 0xa15ec7
+            : 0xf0c14b;
+        const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, roughness: 0.55 });
+        dm = new THREE.Mesh(sharedDropSphereGeo, mat);
+        dm.userData.disposeMat = true;
+        this.dynamicGroup.add(dm);
+        this.deathMeshMap.set(dg.id, dm);
+      }
+      const remain = Math.max(0.01, 1 - dg.life / Math.max(0.01, dg.maxLife));
+      const baseSz = dg.kind.startsWith('BOSS_') ? 3.2 : 1.75;
+      dm.position.set(dg.x * UNIT_SCALE, 0.35 + dg.z * UNIT_SCALE, dg.y * UNIT_SCALE);
+      dm.rotation.set(dg.spinX, dg.rotY, dg.spinX * 0.6);
+      dm.scale.setScalar(baseSz * remain);
+    }
+    for (const [id, dm] of this.deathMeshMap.entries()) {
+      if (!aliveGhosts.has(id)) {
+        this.dynamicGroup.remove(dm);
+        disposeObjectTree(dm);
+        this.deathMeshMap.delete(id);
+      }
+    }
+
+    // 8c) 3D Jagged Electric Lightning Arcs
+    for (let i = 0; i < this.lightningLines.length; i++) {
+      const slot = this.lightningLines[i];
+      const arc = state.lightningArcs[i];
+      if (!arc) {
+        slot.line.visible = false;
+        continue;
+      }
+      slot.line.visible = true;
+      const remain = Math.max(0, 1 - arc.life / Math.max(0.01, arc.maxLife));
+      slot.mat.color.set(arc.color || '#7ae8ff');
+      slot.mat.opacity = remain * 0.95;
+
+      const x1 = arc.x1 * UNIT_SCALE;
+      const z1 = arc.y1 * UNIT_SCALE;
+      const x2 = arc.x2 * UNIT_SCALE;
+      const z2 = arc.y2 * UNIT_SCALE;
+      const arr = slot.posAttr.array as Float32Array;
+      for (let s = 0; s <= 6; s++) {
+        const t = s / 6;
+        const j = s === 0 || s === 6 ? 0 : 0.24;
+        arr[s * 3] = x1 + (x2 - x1) * t + (Math.random() - 0.5) * j;
+        arr[s * 3 + 1] = 0.65 + (s === 0 || s === 6 ? 0 : (Math.random() - 0.35) * 0.35);
+        arr[s * 3 + 2] = z1 + (z2 - z1) * t + (Math.random() - 0.5) * j;
+      }
+      slot.posAttr.needsUpdate = true;
+    }
 
     // 9) Update expanding 3D shockwave rings
     for (const sw of this.shockwavePool) {
@@ -2689,9 +2970,12 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Animate GLSL water shader ripples & volumetric light shaft shimmer
+    // Animate GLSL water shader ripples, magma fissures & volumetric light shaft shimmer
     if (this.waterShaderMat) {
       this.waterShaderMat.uniforms.uTime.value = state.time;
+    }
+    if (this.lavaShaderMat) {
+      this.lavaShaderMat.uniforms.uTime.value = state.time;
     }
     for (const lsm of this.lightShaftMats) {
       lsm.uniforms.uTime.value = state.time;
@@ -2796,6 +3080,11 @@ export class ThreeWorldRenderer {
     this.haloTex.dispose();
     (this.moteMesh.material as THREE.Material).dispose();
     for (const sw of this.shockwavePool) sw.mat.dispose();
+    for (const ll of this.lightningLines) {
+      ll.line.geometry.dispose();
+      ll.mat.dispose();
+    }
+    this.lightningLines = [];
     for (let i = 0; i < this.slashPool.length; i++) {
       this.slashMatPool[i].dispose();
       this.slashCoreMatPool[i].dispose();

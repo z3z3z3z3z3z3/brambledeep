@@ -2,12 +2,16 @@ import { gameAudio } from './audio';
 import {
   ARMOR_TIERS,
   BiomePalette,
+  BOON_POOL,
   BOOTS_TIERS,
   BOUNTY_POOL,
   CAMP_NPCS,
+  createPeddlerOffers,
   CROPS,
+  CURSED_PACTS,
   getBiomeForFloor,
   getFloorDisplayName,
+  getNpcBanter,
   PERK_POOL,
   PICKAXE_TIERS,
   RELICS,
@@ -24,16 +28,21 @@ import {
   ActiveModal,
   Afterimage,
   BombEntity,
+  BoonDef,
   BossIntroInfo,
   CropId,
+  CursedPactDef,
   Enemy,
+  EnemyDeathGhost,
   FloatingText,
   GameMode,
   HazardZone,
   HudSnapshot,
+  LightningArc,
   LootDrop,
   NpcRole,
   Particle,
+  PeddlerOffer,
   PerkDef,
   Projectile,
   RunStats,
@@ -100,6 +109,7 @@ export class BrambledeepEngine {
   private comboStep = 0;
   private comboResetTimer = 0;
   private dashTimer = 0;
+  private dashPostTimer = 0;
   private dashCooldown = 0;
   private dashDirX = 0;
   private dashDirY = 0;
@@ -133,11 +143,14 @@ export class BrambledeepEngine {
   private slashes: SlashEffect[] = [];
   private afterimages: Afterimage[] = [];
   private decals: Array<{ x: number; y: number; r: number; color: string; alpha: number }> = [];
+  private dyingEnemies: EnemyDeathGhost[] = [];
+  private lightningArcs: LightningArc[] = [];
+  private enemyTrapCooldown = new Map<number, number>();
   private lightCanvas: HTMLCanvasElement = document.createElement('canvas');
   private lightCtx: CanvasRenderingContext2D | null = this.lightCanvas.getContext('2d');
   private ambientMotes: Array<{ x: number; y: number; r: number; s: number; p: number }> = [];
 
-  // Floor tracking
+  // Floor & Run Mechanics tracking
   private ladderOpen = false;
   private ladderSpawned = false;
   private interactPrompt: string | null = null;
@@ -147,9 +160,23 @@ export class BrambledeepEngine {
   private bossIntro: BossIntroInfo | null = null;
   private bossIntroTimer = 0;
   private activeNpcRole: NpcRole | null = null;
+  private npcBanterLine = '';
   private comboCount = 0;
   private comboDecayTimer = 0;
   private perkChoices: PerkDef[] = [];
+  private runBoons: string[] = [];
+  private boonChoices: BoonDef[] = [];
+  private cursedPacts: string[] = [];
+  private cursedChoices: CursedPactDef[] = [];
+  private peddlerOffers: PeddlerOffer[] = [];
+  private pendingInteractProp: WorldProp | null = null;
+  private challengeActive = false;
+  private challengeWave = 0;
+  private challengeOrigin: { x: number; y: number } | null = null;
+  private dummyHits: Array<{ time: number; dmg: number }> = [];
+  private dummyMaxCrit = 0;
+  private dummyLastHit = 0;
+  private dummyIdleTimer = 0;
   private runStats: RunStats = {
     floor: 1,
     kills: 0,
@@ -246,7 +273,8 @@ export class BrambledeepEngine {
   private getMaxHp(): number {
     const armor = ARMOR_TIERS[Math.min(this.save.armorTier, ARMOR_TIERS.length - 1)];
     const perkBonus = this.save.perks.filter((p) => p === 'iron_skin').length * 25;
-    return armor.value + perkBonus;
+    const base = armor.value + perkBonus;
+    return this.hasPact('pact_fury') ? Math.max(40, Math.round(base * 0.8)) : base;
   }
 
   private getMoveSpeed(): number {
@@ -257,11 +285,14 @@ export class BrambledeepEngine {
     return spd;
   }
 
-  private getSwordDamage(): { dmg: number; isCrit: boolean; color: string } {
+  private getSwordDamage(isDashStrike = false): { dmg: number; isCrit: boolean; color: string } {
     const sword = SWORD_TIERS[Math.min(this.save.swordTier, SWORD_TIERS.length - 1)];
     let dmg = sword.value + (this.save.level - 1) * 2;
     if (this.save.buffAttackFloors > 0) dmg *= 1.25;
-    const critChance = this.save.perks.includes('crit_surge') ? 0.24 : 0.12;
+    if (this.hasPact('pact_glass_cannon')) dmg *= 1.45;
+    if (isDashStrike) dmg *= 1.3;
+    let critChance = this.save.perks.includes('crit_surge') ? 0.24 : 0.12;
+    if (isDashStrike && this.hasPact('pact_fury')) critChance += 0.18;
     const isCrit = Math.random() < critChance;
     if (isCrit) {
       dmg *= this.save.perks.includes('crit_surge') ? 1.9 : 1.65;
@@ -269,7 +300,7 @@ export class BrambledeepEngine {
     return {
       dmg: Math.round(dmg),
       isCrit,
-      color: sword.bladeColor ?? '#f2e5ce',
+      color: isDashStrike ? '#7ae8ff' : sword.bladeColor ?? '#f2e5ce',
     };
   }
 
@@ -279,6 +310,14 @@ export class BrambledeepEngine {
 
   private hasRelic(id: string): boolean {
     return this.save.equippedRelics.includes(id);
+  }
+
+  private hasBoon(id: string): boolean {
+    return this.runBoons.includes(id);
+  }
+
+  private hasPact(id: string): boolean {
+    return this.cursedPacts.includes(id);
   }
 
   // --- Public UI Actions ---
@@ -301,6 +340,15 @@ export class BrambledeepEngine {
     this.mode = 'VILLAGE';
     this.activeModal = null;
     this.dungeon = null;
+    this.runBoons = [];
+    this.cursedPacts = [];
+    this.boonChoices = [];
+    this.cursedChoices = [];
+    this.peddlerOffers = [];
+    this.pendingInteractProp = null;
+    this.challengeActive = false;
+    this.challengeWave = 0;
+    this.challengeOrigin = null;
     this.village = createVillageMap();
     this.px = this.village.spawnX;
     this.py = this.village.spawnY;
@@ -314,6 +362,7 @@ export class BrambledeepEngine {
       this.hp = this.getMaxHp();
       this.stamina = this.maxStamina;
     }
+    gameAudio.setMusicScene('VILLAGE', 0.1);
     this.emitHud();
   }
 
@@ -322,6 +371,14 @@ export class BrambledeepEngine {
     gameAudio.playClick();
     this.activeModal = null;
     this.mode = 'DUNGEON';
+    this.runBoons = [];
+    this.cursedPacts = [];
+    this.boonChoices = [];
+    this.cursedChoices = [];
+    this.pendingInteractProp = null;
+    this.challengeActive = false;
+    this.challengeWave = 0;
+    this.challengeOrigin = null;
     this.runStats = {
       floor,
       kills: 0,
@@ -350,6 +407,11 @@ export class BrambledeepEngine {
   private loadFloor(floor: number): void {
     this.clearDynamicEntities();
     this.dungeon = generateDungeonFloor(floor);
+    this.peddlerOffers = createPeddlerOffers(floor);
+    this.pendingInteractProp = null;
+    this.challengeActive = false;
+    this.challengeWave = 0;
+    this.challengeOrigin = null;
     this.px = this.dungeon.spawnX;
     this.py = this.dungeon.spawnY;
     this.pvx = 0;
@@ -389,9 +451,11 @@ export class BrambledeepEngine {
         floor,
       };
       this.bossIntroTimer = 2.1;
+      gameAudio.setMusicScene('BOSS', 0.6);
     } else {
       this.bossIntro = null;
       this.bossIntroTimer = 0;
+      gameAudio.setMusicScene(getBiomeForFloor(floor).id, 0.3);
     }
 
     persistSave(this.save);
@@ -407,6 +471,9 @@ export class BrambledeepEngine {
     this.slashes = [];
     this.afterimages = [];
     this.decals = [];
+    this.dyingEnemies = [];
+    this.lightningArcs = [];
+    this.enemyTrapCooldown.clear();
   }
 
   public selectSlot(slot: ToolSlot): void {
@@ -541,7 +608,83 @@ export class BrambledeepEngine {
 
   public openNpcBountyBoard(role: NpcRole): void {
     this.activeNpcRole = role;
+    const hpPct = this.hp / Math.max(1, this.getMaxHp());
+    this.npcBanterLine = getNpcBanter(role, this.save, hpPct, false);
     this.openModal('BOUNTY');
+  }
+
+  public cycleNpcBanter(): void {
+    if (!this.activeNpcRole) return;
+    gameAudio.playClick();
+    const hpPct = this.hp / Math.max(1, this.getMaxHp());
+    this.npcBanterLine = getNpcBanter(this.activeNpcRole, this.save, hpPct, true);
+    this.emitHud();
+  }
+
+  public pickBoon(boonId: string): void {
+    const def = BOON_POOL.find((b) => b.id === boonId);
+    if (!def) return;
+    if (!this.runBoons.includes(boonId)) {
+      this.runBoons.push(boonId);
+    }
+    if (this.pendingInteractProp) {
+      this.pendingInteractProp.used = true;
+      this.pendingInteractProp = null;
+    }
+    gameAudio.playBoon();
+    this.spawnBurst(this.px, this.py, def.accent, 22, 185);
+    this.addFloatingText(this.px, this.py - 32, def.name.toUpperCase(), def.accent, 1.15);
+    this.showToast(`Boon Granted: ${def.name}`);
+    this.boonChoices = [];
+    this.activeModal = null;
+    this.emitHud();
+  }
+
+  public acceptCursedPact(pactId: string): void {
+    const def = CURSED_PACTS.find((p) => p.id === pactId);
+    if (!def) return;
+    if (!this.cursedPacts.includes(pactId)) {
+      this.cursedPacts.push(pactId);
+    }
+    if (pactId === 'pact_fury') {
+      this.hp = Math.min(this.hp, this.getMaxHp());
+    }
+    if (this.pendingInteractProp) {
+      this.pendingInteractProp.used = true;
+      this.pendingInteractProp = null;
+    }
+    gameAudio.playCurse();
+    this.spawnBurst(this.px, this.py, def.accent, 24, 180);
+    this.addFloatingText(this.px, this.py - 32, def.name, def.accent, 1.15);
+    this.showToast(`Sealed ${def.name}`);
+    this.cursedChoices = [];
+    this.activeModal = null;
+    this.emitHud();
+  }
+
+  public buyPeddlerOffer(offerId: string): boolean {
+    const offer = this.peddlerOffers.find((o) => o.id === offerId);
+    if (!offer || offer.sold || this.save.gold < offer.costGold) return false;
+    this.save.gold -= offer.costGold;
+    offer.sold = true;
+    if (offer.kind === 'TONIC') {
+      this.save.potions += 1;
+    } else if (offer.kind === 'BOMB') {
+      this.save.bombs += 2;
+    } else if (offer.kind === 'MAX_HP') {
+      this.save.perks.push('iron_skin');
+      this.hp = Math.min(this.getMaxHp(), this.hp + 35);
+    } else if (offer.kind === 'BOON') {
+      const unowned = BOON_POOL.filter((b) => !this.runBoons.includes(b.id));
+      const pick = unowned[Math.floor(Math.random() * Math.max(1, unowned.length))] ?? BOON_POOL[0];
+      if (!this.runBoons.includes(pick.id)) this.runBoons.push(pick.id);
+      this.showToast(`Scroll Granted: ${pick.name}`);
+    }
+    persistSave(this.save);
+    gameAudio.playCoin();
+    this.spawnBurst(this.px, this.py, offer.accent, 14);
+    this.emitHud();
+    return true;
   }
 
   public claimBounty(bountyId: string): boolean {
@@ -697,7 +840,7 @@ export class BrambledeepEngine {
 
     const { dmg, isCrit, color } = this.getSwordDamage();
     const spinDmg = Math.round(dmg * (this.hasPerk('whirlwind_fury') ? 1.65 : 1.35));
-    const range = 88;
+    const range = this.hasBoon('storm_spin') ? 110 : 88;
     this.slashes.push({
       x: this.px,
       y: this.py,
@@ -706,13 +849,16 @@ export class BrambledeepEngine {
       range,
       timer: 0,
       duration: 0.24,
-      color,
+      color: this.hasBoon('storm_spin') ? '#63d7ff' : color,
       coreColor: '#fff9e6',
       comboStep: 2,
       spin: true,
     });
     this.addShake(6, 0.14);
     this.applyMeleeHit(range, Math.PI * 2, this.aimAngle, spinDmg, isCrit, false, 290);
+    if (this.hasBoon('storm_spin') && this.dungeon) {
+      this.triggerChainLightning(this.px, this.py, Math.round(spinDmg * 0.55), 3, 185);
+    }
     this.emitHud();
   }
 
@@ -726,7 +872,8 @@ export class BrambledeepEngine {
       return;
     }
     this.save.potions -= 1;
-    const healAmt = Math.round(this.getMaxHp() * 0.55);
+    const greedFactor = this.hasPact('pact_greed') ? 0.7 : 1;
+    const healAmt = Math.round(this.getMaxHp() * 0.55 * greedFactor);
     this.hp = Math.min(this.getMaxHp(), this.hp + healAmt);
     persistSave(this.save);
     gameAudio.playHeal();
@@ -918,6 +1065,35 @@ export class BrambledeepEngine {
 
   // --- Actions ---
 
+  private triggerChainLightning(fromX: number, fromY: number, dmg: number, maxTargets: number, radius: number, excludeIds = new Set<number>()): void {
+    if (!this.dungeon) return;
+    let cx = fromX;
+    let cy = fromY;
+    let jumps = 0;
+    const sorted = [...this.dungeon.enemies]
+      .filter((e) => e.hp > 0 && !excludeIds.has(e.id))
+      .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
+
+    for (const target of sorted) {
+      if (Math.hypot(target.x - cx, target.y - cy) > radius) continue;
+      this.lightningArcs.push({
+        x1: cx,
+        y1: cy,
+        x2: target.x,
+        y2: target.y,
+        color: '#6ce8ff',
+        life: 0,
+        maxLife: 0.22,
+      });
+      this.damageEnemy(target, dmg, false, false, Math.atan2(target.y - cy, target.x - cx), 70, true);
+      cx = target.x;
+      cy = target.y;
+      jumps++;
+      if (jumps >= maxTargets) break;
+    }
+    if (jumps > 0) gameAudio.playLightning();
+  }
+
   private tryDash(): void {
     if (this.dashCooldown > 0 || this.stamina < 18) return;
     let dx = 0;
@@ -934,14 +1110,20 @@ export class BrambledeepEngine {
     this.dashDirX = dx / len;
     this.dashDirY = dy / len;
     this.dashTimer = 0.17;
+    this.dashPostTimer = 0.26;
     this.dashCooldown = this.hasPerk('swift_step') ? 0.44 : 0.62;
     this.invulnTimer = Math.max(this.invulnTimer, 0.24);
     this.stamina -= 18;
     gameAudio.playDash();
     this.spawnBurst(this.px, this.py + 10, '#f2e0be', 8, 105);
 
-    if (this.hasRelic('stormstep_band') && this.dungeon) {
+    if ((this.hasRelic('stormstep_band') || this.hasBoon('storm_dash')) && this.dungeon) {
       this.spawnBurst(this.px, this.py, '#7ce0ff', 14, 175);
+      const zapDmg = (this.hasBoon('storm_dash') ? 24 : 20) + this.save.level * 3;
+      this.triggerChainLightning(this.px, this.py, zapDmg, this.hasBoon('storm_dash') ? 3 : 2, 155);
+    }
+
+    if (this.hasBoon('frost_aura') && this.dungeon) {
       this.particles.push({
         x: this.px,
         y: this.py,
@@ -949,45 +1131,66 @@ export class BrambledeepEngine {
         vy: 0,
         z: 0,
         vz: 0,
-        size: 86,
-        color: '#8ceaff',
+        size: 98,
+        color: '#98e9ff',
         alpha: 0.78,
         life: 0,
-        maxLife: 0.22,
+        maxLife: 0.24,
         gravity: 0,
         kind: 'RING',
       });
-      const zapDmg = 20 + this.save.level * 3;
-      let hitCount = 0;
       for (const e of [...this.dungeon.enemies]) {
-        if (Math.hypot(e.x - this.px, e.y - this.py) < 138 + e.radius) {
-          this.damageEnemy(e, zapDmg, false, false, Math.atan2(e.y - this.py, e.x - this.px), 110);
-          this.addFloatingText(e.x, e.y - e.radius - 24, 'ZAP!', '#7ce0ff', 0.9);
-          hitCount++;
-          if (hitCount >= 3) break;
+        if (Math.hypot(e.x - this.px, e.y - this.py) < 120 + e.radius) {
+          e.chillTimer = Math.max(e.chillTimer ?? 0, 2.8);
+          this.damageEnemy(e, 10 + this.save.level * 2, false, false, Math.atan2(e.y - this.py, e.x - this.px), 80, true);
         }
       }
+    }
+
+    if (this.hasBoon('cinder_trail') && this.dungeon) {
+      this.bombs.push({
+        id: particleUid++,
+        x: this.px,
+        y: this.py,
+        vx: 0,
+        vy: 0,
+        z: 4,
+        vz: 40,
+        fuse: 0.45,
+        maxFuse: 0.85,
+        radius: 82,
+        damage: 34 + this.save.level * 4,
+      });
     }
   }
 
   private tryPrimaryAction(): void {
     if (this.attackCooldown > 0) return;
+    const speedFactor = this.hasPact('pact_fury') ? 0.78 : 1;
 
     if (this.selectedSlot === 0) {
-      // Sword 3-hit directional combo
+      // Sword 3-hit directional combo + Hades Dash-Strike!
+      const isDashStrike = this.dashTimer > 0 || this.dashPostTimer > 0;
       const step = this.comboStep;
-      const isFinisher = step === 2;
-      this.attackCooldown = isFinisher ? 0.34 : 0.21;
+      const isFinisher = step === 2 && !isDashStrike;
+      this.attackCooldown = (isFinisher ? 0.34 : isDashStrike ? 0.19 : 0.21) * speedFactor;
       this.attackAnimTimer = 0.18;
       this.comboResetTimer = 0.72;
-      this.comboStep = (step + 1) % 3;
+      if (isDashStrike) {
+        this.dashPostTimer = 0;
+      } else {
+        this.comboStep = (step + 1) % 3;
+      }
 
-      const { dmg, isCrit, color } = this.getSwordDamage();
+      const { dmg, isCrit, color } = this.getSwordDamage(isDashStrike);
       const finalDmg = Math.round(dmg * (isFinisher ? 1.38 : 1));
-      const range = isFinisher ? 78 : 66;
-      const arc = isFinisher ? Math.PI * 0.95 : Math.PI * 0.72;
+      const range = isDashStrike ? 84 : isFinisher ? 78 : 66;
+      const arc = isDashStrike ? Math.PI * 0.92 : isFinisher ? Math.PI * 0.95 : Math.PI * 0.72;
 
-      gameAudio.playSlash(step);
+      gameAudio.playSlash(step, isDashStrike);
+      if (isDashStrike) {
+        this.addFloatingText(this.px, this.py - 32, 'DASH STRIKE!', '#7ce8ff', 0.95);
+      }
       this.slashes.push({
         x: this.px,
         y: this.py,
@@ -995,11 +1198,30 @@ export class BrambledeepEngine {
         arc,
         range,
         timer: 0,
-        duration: isFinisher ? 0.18 : 0.14,
+        duration: isFinisher || isDashStrike ? 0.18 : 0.14,
         color,
         coreColor: isCrit ? '#ffe066' : '#fff8e7',
         comboStep: step,
       });
+
+      if (isDashStrike && this.hasBoon('frost_cast')) {
+        this.projectiles.push({
+          id: particleUid++,
+          fromPlayer: true,
+          kind: 'ICE_LANCE',
+          x: this.px + Math.cos(this.aimAngle) * 22,
+          y: this.py + Math.sin(this.aimAngle) * 22,
+          vx: Math.cos(this.aimAngle) * 510,
+          vy: Math.sin(this.aimAngle) * 510,
+          radius: 10,
+          damage: Math.round(finalDmg * 0.75),
+          life: 0,
+          maxLife: 0.75,
+          pierce: 2,
+          color: '#98e9ff',
+          hitIds: new Set(),
+        });
+      }
 
       // Elemental weapon spark trail along arc
       if (this.save.swordTier >= 3) {
@@ -1047,11 +1269,12 @@ export class BrambledeepEngine {
         this.spawnBurst(this.px + Math.cos(this.aimAngle) * 24, this.py + Math.sin(this.aimAngle) * 24, '#ffe57f', 10, 150);
       }
 
-      // Slight forward lunge on finisher
-      this.pvx += Math.cos(this.aimAngle) * (isFinisher ? 150 : 65);
-      this.pvy += Math.sin(this.aimAngle) * (isFinisher ? 150 : 65);
+      // Slight forward lunge on finisher / Dash-Strike
+      const lungePush = isDashStrike ? 180 : isFinisher ? 150 : 65;
+      this.pvx += Math.cos(this.aimAngle) * lungePush;
+      this.pvy += Math.sin(this.aimAngle) * lungePush;
 
-      this.applyMeleeHit(range, arc, this.aimAngle, finalDmg, isCrit, false, isFinisher ? 260 : 170);
+      this.applyMeleeHit(range, arc, this.aimAngle, finalDmg, isCrit, false, isFinisher || isDashStrike ? 275 : 170, isDashStrike);
     } else if (this.selectedSlot === 4) {
       // Pickaxe: cracks armor & destroys ore rapidly
       const pick = PICKAXE_TIERS[Math.min(this.save.pickaxeTier, PICKAXE_TIERS.length - 1)];
@@ -1076,7 +1299,10 @@ export class BrambledeepEngine {
       if (this.stamina < 10) return;
       this.stamina -= 10;
       this.attackCooldown = 0.32;
-      const baseDmg = Math.round(SWORD_TIERS[this.save.swordTier].value * 0.9 + this.save.level * 2);
+      const baseDmg = Math.round(
+        (SWORD_TIERS[this.save.swordTier].value * 0.9 + this.save.level * 2) *
+          (this.hasPact('pact_glass_cannon') ? 1.45 : 1),
+      );
       const angles = this.hasPerk('twin_volley') ? [this.aimAngle - 0.11, this.aimAngle + 0.11] : [this.aimAngle];
       for (const a of angles) {
         this.projectiles.push({
@@ -1092,7 +1318,7 @@ export class BrambledeepEngine {
           life: 0,
           maxLife: 1.15,
           pierce: 0,
-          color: '#f2c96b',
+          color: this.hasBoon('cinder_split') ? '#ff8a3d' : '#f2c96b',
           hitIds: new Set(),
         });
       }
@@ -1127,6 +1353,70 @@ export class BrambledeepEngine {
     }
   }
 
+  private recordDummyHit(damage: number, isCrit: boolean): void {
+    this.dummyHits.push({ time: this.time, dmg: damage });
+    this.dummyLastHit = damage;
+    this.dummyIdleTimer = 3.5;
+    if (isCrit || damage > this.dummyMaxCrit) {
+      this.dummyMaxCrit = Math.max(this.dummyMaxCrit, damage);
+    }
+  }
+
+  private detonateExplosiveBarrel(p: WorldProp, props: WorldProp[]): void {
+    const bx = p.x + p.w / 2;
+    const by = p.y + p.h / 2;
+    const idx = props.indexOf(p);
+    if (idx !== -1) props.splice(idx, 1);
+
+    gameAudio.playExplosion();
+    this.addShake(11, 0.24);
+    this.spawnBurst(bx, by, '#ff6a26', 28, 230);
+    this.spawnBurst(bx, by, '#ffe066', 14, 150);
+    this.particles.push({
+      x: bx,
+      y: by,
+      vx: 0,
+      vy: 0,
+      z: 0,
+      vz: 0,
+      size: 112,
+      color: '#ff6a26',
+      alpha: 0.85,
+      life: 0,
+      maxLife: 0.26,
+      gravity: 0,
+      kind: 'RING',
+    });
+    this.decals.push({ x: bx, y: by, r: 44, color: '#1c120d', alpha: 0.52 });
+    if (this.decals.length > 60) this.decals.shift();
+
+    const floor = this.dungeon?.floor ?? 1;
+    const blastDmg = 95 + floor * 14;
+    if (this.dungeon) {
+      for (const e of [...this.dungeon.enemies]) {
+        if (Math.hypot(e.x - bx, e.y - by) <= 116 + e.radius) {
+          this.damageEnemy(e, blastDmg, true, true, Math.atan2(e.y - by, e.x - bx), 310, true);
+        }
+      }
+    }
+    // Chain nearby barrels & breakables
+    for (let j = props.length - 1; j >= 0; j--) {
+      const other = props[j];
+      if (!['EXPLOSIVE_BARREL', 'CRATE', 'BARREL', 'BOULDER'].includes(other.type)) continue;
+      if (Math.hypot(other.x + other.w / 2 - bx, other.y + other.h / 2 - by) <= 112) {
+        if (other.type === 'EXPLOSIVE_BARREL') {
+          this.detonateExplosiveBarrel(other, props);
+        } else {
+          this.breakProp(other);
+          props.splice(j, 1);
+        }
+      }
+    }
+    if (Math.hypot(this.px - bx, this.py - by) < 76) {
+      this.damagePlayer(14 + floor * 2, bx, by);
+    }
+  }
+
   private applyMeleeHit(
     range: number,
     arc: number,
@@ -1135,13 +1425,18 @@ export class BrambledeepEngine {
     isCrit: boolean,
     isPickaxe: boolean,
     knockback: number,
+    isDashStrike = false,
   ): void {
     const props = this.dungeon ? this.dungeon.props : this.village.props;
 
-    // Hit props (ore, crates, barrels, training dummy)
+    // Hit props (ore, crates, barrels, explosive barrels, training dummy)
     for (let i = props.length - 1; i >= 0; i--) {
       const p = props[i];
-      if (!['CRATE', 'BARREL', 'BOULDER', 'TRAINING_DUMMY', 'ORE_COPPER', 'ORE_IRON', 'ORE_FROST', 'ORE_EMBER', 'ORE_GOLD'].includes(p.type)) {
+      if (
+        !['CRATE', 'BARREL', 'EXPLOSIVE_BARREL', 'BOULDER', 'TRAINING_DUMMY', 'ORE_COPPER', 'ORE_IRON', 'ORE_FROST', 'ORE_EMBER', 'ORE_GOLD'].includes(
+          p.type,
+        )
+      ) {
         continue;
       }
       const cx = p.x + p.w / 2;
@@ -1155,8 +1450,13 @@ export class BrambledeepEngine {
       p.shakeTimer = 0.16;
       if (p.type === 'TRAINING_DUMMY') {
         gameAudio.playHit(isCrit);
+        this.recordDummyHit(damage, isCrit);
         this.addFloatingText(cx, cy - 22, `${damage}${isCrit ? '!' : ''}`, isCrit ? '#ffd54f' : '#ffffff', isCrit ? 1.25 : 1);
         this.spawnBurst(cx, cy, '#d9b574', 6, 95);
+        continue;
+      }
+      if (p.type === 'EXPLOSIVE_BARREL') {
+        this.detonateExplosiveBarrel(p, props);
         continue;
       }
       const isOre = p.type.startsWith('ORE') || p.type === 'BOULDER';
@@ -1179,6 +1479,8 @@ export class BrambledeepEngine {
 
     // Hit enemies
     let landedAny = false;
+    const hitSet = new Set<number>();
+    let firstTarget: Enemy | null = null;
     for (let i = this.dungeon.enemies.length - 1; i >= 0; i--) {
       const e = this.dungeon.enemies[i];
       const dist = Math.hypot(e.x - this.px, e.y - this.py);
@@ -1186,12 +1488,18 @@ export class BrambledeepEngine {
       const diff = Math.abs(normalizeAngle(Math.atan2(e.y - this.py, e.x - this.px) - angle));
       if (arc < Math.PI * 1.9 && diff > arc / 2 + 0.28) continue;
 
-      this.damageEnemy(e, damage, isCrit, isPickaxe, Math.atan2(e.y - this.py, e.x - this.px), knockback);
+      hitSet.add(e.id);
+      if (!firstTarget) firstTarget = e;
+      this.damageEnemy(e, damage, isCrit, isPickaxe, Math.atan2(e.y - this.py, e.x - this.px), knockback, false, isDashStrike);
       landedAny = true;
     }
 
+    if (landedAny && !isPickaxe && this.hasBoon('storm_chain') && firstTarget) {
+      this.triggerChainLightning(firstTarget.x, firstTarget.y, Math.max(8, Math.round(damage * 0.45)), 2, 165, hitSet);
+    }
+
     if (landedAny) {
-      this.addShake(isCrit ? 8.5 : 4.2, isCrit ? 0.16 : 0.09);
+      this.addShake(isCrit || isDashStrike ? 8.5 : 4.2, isCrit ? 0.16 : 0.09);
       this.hitStopTimer = Math.max(this.hitStopTimer, isCrit ? 0.062 : 0.028);
     }
   }
@@ -1203,8 +1511,13 @@ export class BrambledeepEngine {
     isPickaxe: boolean,
     hitAngle: number,
     knockback: number,
+    isSecondaryProc = false,
+    isDashStrike = false,
   ): void {
     let finalDmg = rawDmg;
+    if (this.hasBoon('frost_shatter') && (e.chillTimer ?? 0) > 0 && !isSecondaryProc) {
+      finalDmg = Math.round(finalDmg * 1.25);
+    }
     if (isCrit && this.hasRelic('bloodruby_sigil')) {
       finalDmg = Math.round(finalDmg * 1.15);
       this.hp = Math.min(this.getMaxHp(), this.hp + 4);
@@ -1227,8 +1540,8 @@ export class BrambledeepEngine {
     e.vx += Math.cos(hitAngle) * knockback * kbMul;
     e.vy += Math.sin(hitAngle) * knockback * kbMul;
 
-    // Elemental weapon tier status procs (Frostbite chill / Ember & Starforge burn)
-    if (!isPickaxe && this.selectedSlot === 0) {
+    // Elemental weapon tier status procs + Cinderforge ignite boon
+    if (!isPickaxe && !isSecondaryProc) {
       if (this.save.swordTier === 3) {
         const wasChilled = (e.chillTimer ?? 0) > 0;
         e.chillTimer = 2.6;
@@ -1236,11 +1549,11 @@ export class BrambledeepEngine {
         if (!wasChilled) {
           this.addFloatingText(e.x, e.y - e.radius - 26, 'CHILL', '#8ee4ff', 0.85);
         }
-      } else if (this.save.swordTier >= 4) {
+      } else if (this.save.swordTier >= 4 || (this.hasBoon('cinder_split') && isDashStrike)) {
         const wasBurning = (e.burnTimer ?? 0) > 0;
         e.burnTimer = 3.2;
         e.burnTickTimer = e.burnTickTimer ?? 0.55;
-        e.burnDmg = Math.max(5, Math.round(finalDmg * 0.18));
+        e.burnDmg = Math.max(6, Math.round(finalDmg * 0.22));
         this.spawnBurst(e.x, e.y, '#ff8a3d', 6, 120);
         if (!wasBurning) {
           this.addFloatingText(e.x, e.y - e.radius - 26, 'BURN', '#ff9c47', 0.85);
@@ -1259,7 +1572,7 @@ export class BrambledeepEngine {
     this.spawnBurst(e.x, e.y, e.isBoss ? '#ffe082' : '#d6e39b', isCrit ? 10 : 6, 150);
 
     if (e.hp <= 0) {
-      this.killEnemy(e);
+      this.killEnemy(e, hitAngle);
     } else if (e.phase === 1 && e.isBoss && e.hp <= e.maxHp * 0.5 && this.dungeon) {
       e.phase = 2;
       this.addShake(11, 0.28);
@@ -1282,10 +1595,27 @@ export class BrambledeepEngine {
     }
   }
 
-  private killEnemy(e: Enemy): void {
+  private killEnemy(e: Enemy, hitAngle = Math.atan2(e.y - this.py, e.x - this.px)): void {
     if (!this.dungeon) return;
     const idx = this.dungeon.enemies.indexOf(e);
     if (idx !== -1) this.dungeon.enemies.splice(idx, 1);
+
+    // Spawn physics ragdoll tumble ghost!
+    this.dyingEnemies.push({
+      id: particleUid++,
+      kind: e.kind,
+      x: e.x,
+      y: e.y,
+      vx: Math.cos(hitAngle) * (e.isBoss ? 140 : 230),
+      vy: Math.sin(hitAngle) * (e.isBoss ? 140 : 230),
+      z: 8,
+      vz: e.isBoss ? 185 : 155,
+      rotY: hitAngle,
+      rotVel: (Math.random() > 0.5 ? 1 : -1) * (5 + Math.random() * 5),
+      spinX: 0,
+      life: 0,
+      maxLife: e.isBoss ? 0.55 : 0.36,
+    });
 
     gameAudio.playKill();
     this.addShake(e.isBoss ? 14 : 4.5, e.isBoss ? 0.35 : 0.1);
@@ -1317,6 +1647,27 @@ export class BrambledeepEngine {
       kind: 'RING',
     });
 
+    // Pyre Burst / Rime Shatter boon death procs
+    if (this.hasBoon('cinder_nova')) {
+      this.spawnBurst(e.x, e.y, '#ff7d45', 14, 190);
+      for (const other of [...this.dungeon.enemies]) {
+        if (Math.hypot(other.x - e.x, other.y - e.y) <= 105 + other.radius) {
+          other.burnTimer = 2.8;
+          other.burnDmg = Math.max(6, Math.round(e.maxHp * 0.14));
+          this.damageEnemy(other, 18 + this.save.level * 3, false, false, Math.atan2(other.y - e.y, other.x - e.x), 150, true);
+        }
+      }
+    }
+    if (this.hasBoon('frost_shatter') && (e.chillTimer ?? 0) > 0) {
+      this.spawnBurst(e.x, e.y, '#98e9ff', 14, 180);
+      for (const other of [...this.dungeon.enemies]) {
+        if (Math.hypot(other.x - e.x, other.y - e.y) <= 115 + other.radius) {
+          other.chillTimer = Math.max(other.chillTimer ?? 0, 2.4);
+          this.damageEnemy(other, 20 + this.save.level * 3, false, false, Math.atan2(other.y - e.y, other.x - e.x), 140, true);
+        }
+      }
+    }
+
     this.comboCount += 1;
     this.comboDecayTimer = 3.2;
     this.runStats.kills += 1;
@@ -1325,11 +1676,15 @@ export class BrambledeepEngine {
     this.advanceBounty('SLAY_ENEMIES', 1);
 
     if (this.hasPerk('vampiric')) {
-      this.hp = Math.min(this.getMaxHp(), this.hp + 4);
+      const greedFactor = this.hasPact('pact_greed') ? 0.7 : 1;
+      this.hp = Math.min(this.getMaxHp(), this.hp + Math.round(4 * greedFactor));
     }
 
     // Loot drops
-    const goldMul = (this.hasPerk('lucky_prospect') ? 1.35 : 1) * (this.hasRelic('magnet_lodestone') ? 1.2 : 1);
+    const goldMul =
+      (this.hasPerk('lucky_prospect') ? 1.35 : 1) *
+      (this.hasRelic('magnet_lodestone') ? 1.2 : 1) *
+      (this.hasPact('pact_greed') ? 1.65 : 1);
     const goldAmt = Math.round(e.goldValue * goldMul);
     const coinCount = e.isBoss ? 10 : Math.min(4, Math.max(1, Math.floor(goldAmt / 8)));
     for (let i = 0; i < coinCount; i++) {
@@ -1339,6 +1694,47 @@ export class BrambledeepEngine {
 
     if (Math.random() < 0.16) this.spawnDrop('HEART', e.x, e.y, 18);
     if (Math.random() < 0.08) this.spawnDrop('BOMB', e.x, e.y, 1);
+
+    // Check active Trial Altar wave progression
+    if (this.challengeActive && this.dungeon.enemies.length === 0 && this.challengeOrigin) {
+      if (this.challengeWave === 1) {
+        this.challengeWave = 2;
+        this.showToast('Trial Wave 2 · Incoming!');
+        const biome = getBiomeForFloor(this.dungeon.floor);
+        const slimeKind = biome.id === 'FROST_CAVERN' ? 'SLIME_FROST' : biome.id === 'EMBER_CORE' ? 'SLIME_MAGMA' : 'SLIME_GREEN';
+        const kinds: Array<Enemy['kind']> = ['ROCK_CRAB', 'ARCHER', 'SHAMAN', slimeKind];
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * Math.PI * 2 + 0.4;
+          const sx = this.challengeOrigin.x + Math.cos(ang) * 76;
+          const sy = this.challengeOrigin.y + Math.sin(ang) * 76;
+          const safeX = this.collidesAt(sx, sy, 18) ? this.challengeOrigin.x : sx;
+          const safeY = this.collidesAt(sx, sy, 18) ? this.challengeOrigin.y : sy;
+          this.dungeon.enemies.push(spawnMinion(kinds[k % kinds.length], safeX, safeY, this.dungeon.floor));
+          this.spawnBurst(safeX, safeY, '#ff5a36', 12, 140);
+        }
+        return;
+      } else if (this.challengeWave === 2) {
+        this.challengeActive = false;
+        this.challengeWave = 0;
+        gameAudio.playChest();
+        this.dungeon.props.push({
+          id: particleUid++,
+          type: 'CHEST',
+          x: this.challengeOrigin.x - TILE_SIZE / 2,
+          y: this.challengeOrigin.y - TILE_SIZE / 2 + 32,
+          w: TILE_SIZE,
+          h: TILE_SIZE,
+          hp: 999,
+          maxHp: 999,
+          solid: true,
+          flashTimer: 0,
+          shakeTimer: 0,
+        });
+        this.spawnBurst(this.challengeOrigin.x, this.challengeOrigin.y, '#ffe066', 28, 210);
+        this.showToast('Trial Complete! Chest & Gold Rewarded');
+        this.spawnDrop('GOLD', this.challengeOrigin.x, this.challengeOrigin.y, 45 + this.dungeon.floor * 8);
+      }
+    }
 
     if (e.isBoss) {
       this.runStats.bossesSlain += 1;
@@ -1402,21 +1798,22 @@ export class BrambledeepEngine {
   private breakProp(p: WorldProp): void {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
+    const bonusOre = this.hasPact('pact_greed') ? 1 : 0;
     if (p.type.startsWith('ORE_')) {
       this.advanceBounty('MINE_ORES', 1);
     }
     if (p.type === 'ORE_COPPER') {
       this.spawnDrop('ORE_COPPER', cx, cy, 1);
-      if (Math.random() < 0.45) this.spawnDrop('ORE_COPPER', cx, cy, 1);
+      if (Math.random() < 0.45 + bonusOre) this.spawnDrop('ORE_COPPER', cx, cy, 1);
     } else if (p.type === 'ORE_IRON') {
       this.spawnDrop('ORE_IRON', cx, cy, 1);
-      if (Math.random() < 0.4) this.spawnDrop('ORE_IRON', cx, cy, 1);
+      if (Math.random() < 0.4 + bonusOre) this.spawnDrop('ORE_IRON', cx, cy, 1);
     } else if (p.type === 'ORE_FROST') {
       this.spawnDrop('ORE_FROST', cx, cy, 1);
-      if (Math.random() < 0.4) this.spawnDrop('ORE_FROST', cx, cy, 1);
+      if (Math.random() < 0.4 + bonusOre) this.spawnDrop('ORE_FROST', cx, cy, 1);
     } else if (p.type === 'ORE_EMBER') {
       this.spawnDrop('ORE_EMBER', cx, cy, 1);
-      if (Math.random() < 0.45) this.spawnDrop('ORE_EMBER', cx, cy, 1);
+      if (Math.random() < 0.45 + bonusOre) this.spawnDrop('ORE_EMBER', cx, cy, 1);
     } else if (p.type === 'ORE_GOLD') {
       this.spawnDrop('GOLD', cx, cy, 24);
       this.spawnDrop('GOLD', cx, cy, 18);
@@ -1526,6 +1923,14 @@ export class BrambledeepEngine {
       this.openNpcBountyBoard('HERBALIST');
     } else if (kind === 'NPC_FOREMAN') {
       this.openNpcBountyBoard('FOREMAN');
+    } else if (kind === 'CAMPFIRE') {
+      this.hp = this.getMaxHp();
+      this.stamina = this.maxStamina;
+      gameAudio.playHeal();
+      this.spawnBurst(this.px, this.py, '#ff9c47', 16, 130);
+      this.addFloatingText(this.px, this.py - 28, 'WARMED & HEALED', '#ffd578', 1.05);
+      this.showToast('Warmed by the Hearth · Full HP');
+      this.emitHud();
     } else if (kind === 'GARDEN') {
       if (prop && prop.plotIndex !== undefined && this.save.plots[prop.plotIndex]?.ready) {
         this.harvestPlot(prop.plotIndex);
@@ -1540,6 +1945,52 @@ export class BrambledeepEngine {
       } else {
         this.enterDungeon(1);
       }
+    } else if (kind === 'BOON_SHRINE' && prop && !prop.used) {
+      this.pendingInteractProp = prop;
+      const available = BOON_POOL.filter((b) => !this.runBoons.includes(b.id));
+      const pool = available.length >= 3 ? available : BOON_POOL;
+      this.boonChoices = [...pool].sort(() => Math.random() - 0.5).slice(0, 3);
+      this.openModal('BOON_SHRINE');
+    } else if (kind === 'PEDDLER') {
+      this.openModal('PEDDLER');
+    } else if (kind === 'CURSED_ALTAR' && prop && !prop.used) {
+      this.pendingInteractProp = prop;
+      const available = CURSED_PACTS.filter((c) => !this.cursedPacts.includes(c.id));
+      this.cursedChoices = (available.length >= 2 ? available : CURSED_PACTS).slice(0, 2);
+      this.openModal('CURSED_ALTAR');
+    } else if (kind === 'CRYSTAL_HEAL' && prop && !prop.used) {
+      prop.used = true;
+      const greedFactor = this.hasPact('pact_greed') ? 0.7 : 1;
+      const healAmt = Math.round(this.getMaxHp() * 0.48 * greedFactor);
+      this.hp = Math.min(this.getMaxHp(), this.hp + healAmt);
+      gameAudio.playHeal();
+      this.spawnBurst(prop.x + prop.w / 2, prop.y + prop.h / 2, '#56f0b8', 22, 165);
+      this.addFloatingText(this.px, this.py - 28, `+${healAmt} HP`, '#56f0b8', 1.15);
+      this.showToast('Healing Crystal Attuned');
+      this.emitHud();
+    } else if (kind === 'TRIAL_ALTAR' && prop && !prop.used && this.dungeon) {
+      prop.used = true;
+      this.challengeActive = true;
+      this.challengeWave = 1;
+      const cx = prop.x + prop.w / 2;
+      const cy = prop.y + prop.h / 2;
+      this.challengeOrigin = { x: cx, y: cy };
+      gameAudio.playCurse();
+      this.addShake(9, 0.25);
+      this.spawnBurst(cx, cy, '#ff4c29', 26, 200);
+      this.showToast('Trial Begun! Survive 2 Waves');
+      const biome = getBiomeForFloor(this.dungeon.floor);
+      const slimeKind = biome.id === 'FROST_CAVERN' ? 'SLIME_FROST' : biome.id === 'EMBER_CORE' ? 'SLIME_MAGMA' : 'SLIME_GREEN';
+      for (let k = 0; k < 3; k++) {
+        const ang = (k / 3) * Math.PI * 2;
+        const sx = cx + Math.cos(ang) * 74;
+        const sy = cy + Math.sin(ang) * 74;
+        const safeX = this.collidesAt(sx, sy, 18) ? cx : sx;
+        const safeY = this.collidesAt(sx, sy, 18) ? cy : sy;
+        const kindSpawn: Enemy['kind'] = k === 0 ? slimeKind : k === 1 ? 'BAT' : 'ARCHER';
+        this.dungeon.enemies.push(spawnMinion(kindSpawn, safeX, safeY, this.dungeon.floor));
+      }
+      this.emitHud();
     } else if (kind === 'CHEST' && prop && prop.type === 'CHEST') {
       prop.type = 'CHEST_OPEN';
       gameAudio.playChest();
@@ -1572,8 +2023,11 @@ export class BrambledeepEngine {
   private damagePlayer(dmg: number, sourceX: number, sourceY: number): void {
     if (this.invulnTimer > 0 || this.mode !== 'DUNGEON') return;
     let finalDmg = dmg;
+    if (this.hasPact('pact_glass_cannon')) {
+      finalDmg = Math.round(finalDmg * 1.25);
+    }
     if (this.hasRelic('frostguard_charm')) {
-      finalDmg = Math.max(1, Math.round(dmg * 0.82));
+      finalDmg = Math.max(1, Math.round(finalDmg * 0.82));
       this.spawnBurst(this.px, this.py, '#86e3ff', 10, 145);
       if (this.dungeon) {
         for (const e of this.dungeon.enemies) {
@@ -1623,6 +2077,7 @@ export class BrambledeepEngine {
     }
 
     if (this.mode === 'TITLE') {
+      gameAudio.setMusicScene('TITLE', 0);
       // Gentle scenic camera drift across the village camp
       this.camX = this.village.spawnX + Math.sin(this.time * 0.25) * 90;
       this.camY = 8.0 * TILE_SIZE + Math.cos(this.time * 0.2) * 35;
@@ -1642,6 +2097,9 @@ export class BrambledeepEngine {
     this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
     this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.comboResetTimer <= 0) this.comboStep = 0;
+    if (this.dashTimer <= 0 && this.dashPostTimer > 0) {
+      this.dashPostTimer = Math.max(0, this.dashPostTimer - dt);
+    }
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.playerFlashTimer = Math.max(0, this.playerFlashTimer - dt);
@@ -1650,6 +2108,15 @@ export class BrambledeepEngine {
     if (this.comboDecayTimer > 0) {
       this.comboDecayTimer -= dt;
       if (this.comboDecayTimer <= 0) this.comboCount = 0;
+    }
+
+    // Update Training Dummy rolling DPS window
+    while (this.dummyHits.length > 0 && this.time - this.dummyHits[0].time > 3.0) {
+      this.dummyHits.shift();
+    }
+    if (this.dummyIdleTimer > 0) {
+      this.dummyIdleTimer = Math.max(0, this.dummyIdleTimer - dt);
+      if (this.dummyIdleTimer <= 0) this.dummyMaxCrit = 0;
     }
 
     if (this.shakeTimer > 0) {
@@ -1685,6 +2152,7 @@ export class BrambledeepEngine {
         this.stepTimer -= dt;
         if (this.stepTimer <= 0) {
           this.stepTimer = 0.28;
+          gameAudio.playFootstep(this.dungeon ? 'STONE' : 'GRASS');
           const dustColor = !this.dungeon
             ? '#c9be8d'
             : getBiomeForFloor(this.dungeon.floor).id === 'FROST_CAVERN'
@@ -1756,11 +2224,30 @@ export class BrambledeepEngine {
       }
     }
 
-    // Update props flash/shake
+    // Update props flash/shake + spike trap cycle collisions
     const props = this.dungeon ? this.dungeon.props : this.village.props;
     for (const p of props) {
       if (p.flashTimer > 0) p.flashTimer -= dt;
       if (p.shakeTimer > 0) p.shakeTimer -= dt;
+      if (p.type === 'SPIKE_TRAP' && this.dungeon) {
+        const cycle = (this.time + (p.trapPhase ?? 0)) % 3.0;
+        if (cycle >= 2.4) {
+          const cx = p.x + p.w / 2;
+          const cy = p.y + p.h / 2;
+          if (Math.hypot(this.px - cx, this.py - cy) < 22 && this.dashTimer <= 0) {
+            gameAudio.playSpikeTrap();
+            this.damagePlayer(14 + this.dungeon.floor * 2, cx, cy);
+          }
+          for (const e of [...this.dungeon.enemies]) {
+            if (e.isBoss || e.kind === 'BAT') continue;
+            const lastTick = this.enemyTrapCooldown.get(e.id) ?? 0;
+            if (this.time - lastTick > 0.7 && Math.hypot(e.x - cx, e.y - cy) < 22 + e.radius * 0.5) {
+              this.enemyTrapCooldown.set(e.id, this.time);
+              this.damageEnemy(e, 18 + this.dungeon.floor * 3, false, false, Math.atan2(e.y - cy, e.x - cx), 120, true);
+            }
+          }
+        }
+      }
     }
 
     this.updateNearbyInteractable();
@@ -1770,6 +2257,19 @@ export class BrambledeepEngine {
     this.updateHazards(dt);
     this.updateDrops(dt);
     this.updateEffects(dt);
+
+    // Update adaptive music intensity smoothly
+    if (this.dungeon) {
+      const boss = this.dungeon.enemies.find((e) => e.isBoss);
+      if (boss) {
+        gameAudio.setMusicScene('BOSS', boss.phase === 2 ? 0.95 : 0.65);
+      } else {
+        const combatIntensity = this.dungeon.enemies.length > 0 ? Math.min(0.85, 0.25 + this.dungeon.enemies.length * 0.06) : 0.15;
+        gameAudio.setMusicScene(getBiomeForFloor(this.dungeon.floor).id, combatIntensity);
+      }
+    } else {
+      gameAudio.setMusicScene('VILLAGE', 0.1);
+    }
 
     // Throttle React HUD snapshot updates
     this.hudEmitTimer += dt;
@@ -1852,6 +2352,30 @@ export class BrambledeepEngine {
         bestDist = dist;
         this.nearTarget = { kind: 'NPC_FOREMAN', prop: p };
         this.interactPrompt = 'Press E · Talk to Maren (Bounties)';
+      } else if (p.type === 'CAMPFIRE') {
+        bestDist = dist;
+        this.nearTarget = { kind: 'CAMPFIRE', prop: p };
+        this.interactPrompt = 'Press E · Warm Up at Hearth (Full HP)';
+      } else if (p.type === 'BOON_SHRINE' && !p.used) {
+        bestDist = dist;
+        this.nearTarget = { kind: 'BOON_SHRINE', prop: p };
+        this.interactPrompt = 'Press E · Commune with Boon Shrine';
+      } else if (p.type === 'PEDDLER') {
+        bestDist = dist;
+        this.nearTarget = { kind: 'PEDDLER', prop: p };
+        this.interactPrompt = 'Press E · Cavern Peddler';
+      } else if (p.type === 'CURSED_ALTAR' && !p.used) {
+        bestDist = dist;
+        this.nearTarget = { kind: 'CURSED_ALTAR', prop: p };
+        this.interactPrompt = 'Press E · Cursed Pact Altar';
+      } else if (p.type === 'CRYSTAL_HEAL' && !p.used) {
+        bestDist = dist;
+        this.nearTarget = { kind: 'CRYSTAL_HEAL', prop: p };
+        this.interactPrompt = 'Press E · Attune Healing Crystal';
+      } else if (p.type === 'TRIAL_ALTAR' && !p.used) {
+        bestDist = dist;
+        this.nearTarget = { kind: 'TRIAL_ALTAR', prop: p };
+        this.interactPrompt = 'Press E · Begin Ambush Trial';
       } else if (p.type === 'GARDEN_PLOT') {
         bestDist = dist;
         this.nearTarget = { kind: 'GARDEN', prop: p };
@@ -2248,6 +2772,36 @@ export class BrambledeepEngine {
         continue;
       }
 
+      if (p.fromPlayer) {
+        const props = this.dungeon ? this.dungeon.props : this.village.props;
+        let hitProp = false;
+        for (const wp of props) {
+          if (wp.type !== 'EXPLOSIVE_BARREL' && wp.type !== 'TRAINING_DUMMY') continue;
+          const cx = wp.x + wp.w / 2;
+          const cy = wp.y + wp.h / 2;
+          if (Math.hypot(p.x - cx, p.y - cy) < 22 + p.radius) {
+            if (wp.type === 'EXPLOSIVE_BARREL') {
+              this.detonateExplosiveBarrel(wp, props);
+              hitProp = true;
+              break;
+            } else if (wp.type === 'TRAINING_DUMMY') {
+              wp.flashTimer = 0.08;
+              wp.shakeTimer = 0.14;
+              gameAudio.playHit(false);
+              this.recordDummyHit(p.damage, false);
+              this.addFloatingText(cx, cy - 22, `${p.damage}`, '#ffffff', 1);
+              this.spawnBurst(cx, cy, '#d9b574', 5, 90);
+              hitProp = true;
+              break;
+            }
+          }
+        }
+        if (hitProp && p.pierce <= 0) {
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
+
       if (p.fromPlayer && this.dungeon) {
         let destroyed = false;
         for (const e of [...this.dungeon.enemies]) {
@@ -2255,6 +2809,14 @@ export class BrambledeepEngine {
           if (Math.hypot(p.x - e.x, p.y - e.y) < e.radius + p.radius) {
             p.hitIds.add(e.id);
             this.damageEnemy(e, p.damage, p.kind === 'CRESCENT_WAVE', false, Math.atan2(p.vy, p.vx), 130);
+            if (this.hasBoon('cinder_split') && e.hp > 0) {
+              e.burnTimer = 2.8;
+              e.burnTickTimer = e.burnTickTimer ?? 0.55;
+              e.burnDmg = Math.max(5, Math.round(p.damage * 0.2));
+            }
+            if (p.kind === 'ICE_LANCE' && e.hp > 0) {
+              e.chillTimer = Math.max(e.chillTimer ?? 0, 2.5);
+            }
             if (p.pierce > 0) {
               p.pierce -= 1;
             } else {
@@ -2325,12 +2887,16 @@ export class BrambledeepEngine {
     const props = this.dungeon ? this.dungeon.props : this.village.props;
     for (let i = props.length - 1; i >= 0; i--) {
       const p = props[i];
-      if (!['CRATE', 'BARREL', 'BOULDER', 'ORE_COPPER', 'ORE_IRON', 'ORE_FROST', 'ORE_EMBER', 'ORE_GOLD'].includes(p.type)) {
+      if (!['CRATE', 'BARREL', 'EXPLOSIVE_BARREL', 'BOULDER', 'ORE_COPPER', 'ORE_IRON', 'ORE_FROST', 'ORE_EMBER', 'ORE_GOLD'].includes(p.type)) {
         continue;
       }
       if (Math.hypot(p.x + p.w / 2 - b.x, p.y + p.h / 2 - b.y) <= b.radius + 18) {
-        this.breakProp(p);
-        props.splice(i, 1);
+        if (p.type === 'EXPLOSIVE_BARREL') {
+          this.detonateExplosiveBarrel(p, props);
+        } else {
+          this.breakProp(p);
+          props.splice(i, 1);
+        }
       }
     }
 
@@ -2456,6 +3022,29 @@ export class BrambledeepEngine {
         this.afterimages.splice(i, 1);
       }
     }
+
+    for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+      const dg = this.dyingEnemies[i];
+      dg.life += dt;
+      dg.x += dg.vx * dt;
+      dg.y += dg.vy * dt;
+      dg.vx *= Math.pow(0.12, dt);
+      dg.vy *= Math.pow(0.12, dt);
+      dg.vz -= 640 * dt;
+      dg.z = Math.max(0, dg.z + dg.vz * dt);
+      dg.rotY += dg.rotVel * dt;
+      dg.spinX += 11 * dt;
+      if (dg.life >= dg.maxLife) {
+        this.dyingEnemies.splice(i, 1);
+      }
+    }
+
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      this.lightningArcs[i].life += dt;
+      if (this.lightningArcs[i].life >= this.lightningArcs[i].maxLife) {
+        this.lightningArcs.splice(i, 1);
+      }
+    }
   }
 
   // --- Render ---
@@ -2482,6 +3071,8 @@ export class BrambledeepEngine {
         tiles,
         props,
         enemies: this.dungeon ? this.dungeon.enemies : [],
+        dyingEnemies: this.dyingEnemies,
+        lightningArcs: this.lightningArcs,
         drops: this.drops,
         bombs: this.bombs,
         projectiles: this.projectiles,
@@ -2506,7 +3097,7 @@ export class BrambledeepEngine {
         shakeY,
       });
 
-      // Screen-space projected floating damage numbers over 3D world
+      // Screen-space projected floating damage numbers & proximity NPC banter over 3D world
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -2522,6 +3113,35 @@ export class BrambledeepEngine {
         ctx.strokeText(ft.text, sp.x, sp.y);
         ctx.fillStyle = ft.color;
         ctx.fillText(ft.text, sp.x, sp.y);
+      }
+
+      if (this.mode === 'VILLAGE') {
+        const hpPct = this.hp / Math.max(1, this.getMaxHp());
+        for (const np of props) {
+          if (!np.type.startsWith('NPC_')) continue;
+          const cx = np.x + np.w / 2;
+          const cy = np.y + np.h / 2;
+          const dist = Math.hypot(cx - this.px, cy - this.py);
+          if (dist > 145) continue;
+          const role = np.type.replace('NPC_', '') as NpcRole;
+          const line = getNpcBanter(role, this.save, hpPct, false);
+          const npcInfo = CAMP_NPCS[role];
+          const sp = this.threeWorld.projectWorldToScreen(cx, cy, 2.35);
+          if (!sp.visible) continue;
+          ctx.globalAlpha = Math.min(1, (145 - dist) / 36);
+          ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+          const shortLine = line.length > 52 ? `${line.slice(0, 49)}...` : line;
+          const textW = Math.min(310, ctx.measureText(shortLine).width + 24);
+          const bx = sp.x - textW / 2;
+          const by = sp.y - 26;
+          ctx.fillStyle = 'rgba(20, 13, 9, 0.88)';
+          ctx.fillRect(bx, by, textW, 28);
+          ctx.strokeStyle = npcInfo.accent;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(bx, by, textW, 28);
+          ctx.fillStyle = '#f8ebd2';
+          ctx.fillText(shortLine, sp.x, by + 15, textW - 14);
+        }
       }
       ctx.restore();
 
@@ -3103,7 +3723,22 @@ export class BrambledeepEngine {
       ctx.restore();
     }
 
-    // Particles
+    // Particles & 2D lightning arcs fallback
+    for (const arc of this.lightningArcs) {
+      ctx.save();
+      ctx.strokeStyle = arc.color;
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = Math.max(0, 1 - arc.life / arc.maxLife);
+      ctx.beginPath();
+      ctx.moveTo(arc.x1, arc.y1);
+      const midX = (arc.x1 + arc.x2) / 2 + (Math.random() - 0.5) * 18;
+      const midY = (arc.y1 + arc.y2) / 2 + (Math.random() - 0.5) * 18;
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(arc.x2, arc.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const p of this.particles) {
       ctx.save();
       ctx.globalAlpha = p.alpha;
@@ -3401,10 +4036,21 @@ export class BrambledeepEngine {
     const sx = mw / this.dungeon.cols;
     const sy = mh / this.dungeon.rows;
 
-    // Rooms
+    // Rooms color-coded by role
     for (const r of this.dungeon.rooms) {
       if (!r.explored) continue;
-      mctx.fillStyle = r.kind === 'TREASURE' ? '#7a6332' : r.kind === 'BOSS' ? '#6b322e' : '#574a3e';
+      mctx.fillStyle =
+        r.kind === 'TREASURE'
+          ? '#7a6332'
+          : r.kind === 'BOSS'
+          ? '#6b322e'
+          : r.kind === 'SHRINE'
+          ? '#2f6e7d'
+          : r.kind === 'SHOP'
+          ? '#8a6029'
+          : r.kind === 'CHALLENGE'
+          ? '#7d302b'
+          : '#574a3e';
       mctx.fillRect(r.x * sx, r.y * sy, r.w * sx, r.h * sy);
     }
 
@@ -3444,6 +4090,8 @@ export class BrambledeepEngine {
     const sword = SWORD_TIERS[Math.min(this.save.swordTier, SWORD_TIERS.length - 1)];
     const spinCdMax = this.hasPerk('whirlwind_fury') ? this.spinMaxCooldown * 0.7 : this.spinMaxCooldown;
     const dashCdMax = this.hasPerk('swift_step') ? 0.44 : 0.62;
+    const totalDummyDmg = this.dummyHits.reduce((acc, h) => acc + h.dmg, 0);
+    const dummyDpsVal = this.dummyHits.length > 0 ? Math.round(totalDummyDmg / 3.0) : 0;
 
     this.onHudUpdate({
       mode: this.mode,
@@ -3500,10 +4148,24 @@ export class BrambledeepEngine {
       buffSpeedFloors: this.save.buffSpeedFloors,
       perks: [...this.save.perks],
       perkChoices: [...this.perkChoices],
+      runBoons: [...this.runBoons],
+      boonChoices: [...this.boonChoices],
+      cursedPacts: [...this.cursedPacts],
+      cursedChoices: [...this.cursedChoices],
+      peddlerOffers: this.peddlerOffers.map((o) => ({ ...o })),
+      challengeActive: this.challengeActive,
+      challengeWave: this.challengeWave,
       relicsOwned: [...this.save.relicsOwned],
       equippedRelics: [...this.save.equippedRelics],
       bounties: this.save.bounties.map((b) => ({ ...b })),
       activeNpcRole: this.activeNpcRole,
+      npcBanterLine: this.npcBanterLine,
+      dummyDps: {
+        dps: dummyDpsVal,
+        lastHit: this.dummyLastHit,
+        maxCrit: this.dummyMaxCrit,
+        active: this.dummyIdleTimer > 0,
+      },
       endlessUnlocked: this.save.endlessUnlocked,
       runStats: { ...this.runStats },
       comboCount: this.comboCount,

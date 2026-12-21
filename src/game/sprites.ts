@@ -701,5 +701,125 @@ export function drawProp(
       ctx.fillText('!', x + w / 2, y - 7 + qBob);
       break;
     }
+    case 'EXPLOSIVE_BARREL': {
+      ctx.fillStyle = 'rgba(14, 10, 6, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2 + 4, y + h - 4, 18, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#992c22';
+      ctx.fillRect(x + 9, y + 6, w - 18, h - 10);
+      ctx.fillStyle = '#c43b2d';
+      ctx.fillRect(x + 11, y + 8, w - 22, h - 14);
+      ctx.fillStyle = '#3b3c42';
+      ctx.fillRect(x + 9, y + 14, w - 18, 4);
+      ctx.fillRect(x + 9, y + h - 14, w - 18, 4);
+      ctx.fillStyle = Math.sin(time * 16) > 0 ? '#ffe466' : '#ff6b26';
+      ctx.fillRect(x + w / 2 - 2, y + 2, 5, 5);
+      break;
+    }
+    case 'SPIKE_TRAP': {
+      const cycle = ((time + (p.trapPhase ?? 0)) % 3.0);
+      const isWarning = cycle >= 2.0 && cycle < 2.4;
+      const isUp = cycle >= 2.4;
+      ctx.fillStyle = '#252a30';
+      ctx.fillRect(x + 5, y + 5, w - 10, h - 10);
+      ctx.strokeStyle = isWarning ? '#ff9d3b' : isUp ? '#ff4d4d' : '#4a5561';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 6, y + 6, w - 12, h - 12);
+      for (const [sx, sy] of [
+        [x + 14, y + 14],
+        [x + w - 14, y + 14],
+        [x + w / 2, y + h / 2],
+        [x + 14, y + h - 14],
+        [x + w - 14, y + h - 14],
+      ]) {
+        ctx.fillStyle = '#14171a';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        if (isUp) {
+          ctx.fillStyle = '#e8f1f5';
+          ctx.beginPath();
+          ctx.moveTo(sx - 4, sy + 2);
+          ctx.lineTo(sx, sy - 11);
+          ctx.lineTo(sx + 4, sy + 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'CRYSTAL_HEAL': {
+      const col = p.used ? '#3f524c' : '#58f0b8';
+      ctx.fillStyle = '#474f52';
+      ctx.fillRect(x + 10, y + 26, w - 20, 14);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y + 4);
+      ctx.lineTo(x + w - 12, y + 22);
+      ctx.lineTo(x + w / 2, y + 32);
+      ctx.lineTo(x + 12, y + 22);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'BOON_SHRINE':
+    case 'TRIAL_ALTAR':
+    case 'CURSED_ALTAR': {
+      const glowCol =
+        p.used
+          ? '#4b5059'
+          : p.type === 'BOON_SHRINE'
+          ? '#6ce8ff'
+          : p.type === 'TRIAL_ALTAR'
+          ? '#ff5a36'
+          : '#c94be0';
+      ctx.fillStyle = '#3b3733';
+      ctx.fillRect(x + 7, y + 20, w - 14, 22);
+      ctx.fillStyle = '#635c54';
+      ctx.fillRect(x + 12, y + 12, w - 24, 14);
+      ctx.fillStyle = glowCol;
+      const bob = Math.sin(time * 4 + p.id) * 3;
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y - 4 + bob);
+      ctx.lineTo(x + w / 2 + 9, y + 8 + bob);
+      ctx.lineTo(x + w / 2, y + 18 + bob);
+      ctx.lineTo(x + w / 2 - 9, y + 8 + bob);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'PEDDLER': {
+      ctx.fillStyle = '#5c2630';
+      ctx.fillRect(x + 4, y + 24, w - 8, 20);
+      ctx.fillStyle = '#34374f';
+      ctx.fillRect(x + w / 2 - 11, y + 14, 22, 22);
+      ctx.fillStyle = '#211f2b';
+      ctx.beginPath();
+      ctx.arc(x + w / 2, y + 10, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffdf6b';
+      ctx.fillRect(x + w - 14, y + 20, 6, 8);
+      break;
+    }
+    case 'CAMPFIRE': {
+      ctx.fillStyle = '#5e564d';
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.fillRect(x + w / 2 + Math.cos(a) * 14 - 4, y + h / 2 + Math.sin(a) * 11 - 3, 8, 6);
+      }
+      ctx.fillStyle = '#54331a';
+      ctx.fillRect(x + 12, y + 22, 24, 5);
+      const flick = Math.sin(time * 13) * 2;
+      ctx.fillStyle = '#ff6d1f';
+      ctx.beginPath();
+      ctx.arc(x + w / 2, y + 20 + flick * 0.3, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff08a';
+      ctx.beginPath();
+      ctx.arc(x + w / 2, y + 21, 5, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
   }
 }

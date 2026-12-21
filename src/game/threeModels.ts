@@ -1439,6 +1439,122 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
       marker.userData.npcMarker = true;
       break;
     }
+    case 'EXPLOSIVE_BARREL': {
+      const crimsonWood = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0xb83528, roughness: 0.78, bumpScale: 0.06 });
+      const bandMat = matPbr(wTex.forgedSteel, { color: 0x3b4047, roughness: 0.34, metalness: 0.88 });
+      const dangerMat = matStd(0xffa73b, 0.14, 0, 0xff4814, 1.85);
+      addPart(g, sharedCyl, crimsonWood, 0, 0.37, 0, 0.33, 0.74, 0.33);
+      addPart(g, sharedTorus, bandMat, 0, 0.54, 0, 0.33, 0.33, 0.12, Math.PI / 2, 0, 0);
+      addPart(g, sharedTorus, bandMat, 0, 0.19, 0, 0.33, 0.33, 0.12, Math.PI / 2, 0, 0);
+      const spark = addPart(g, sharedOcta, dangerMat, 0, 0.82, 0, 0.12, 0.16, 0.12, 0, 0, 0, false, false);
+      spark.userData.flame = true;
+      spark.userData.baseSy = 0.16;
+      spark.userData.phase = p.id * 1.7;
+      break;
+    }
+    case 'SPIKE_TRAP': {
+      const grateMat = matPbr(wTex.forgedSteel, { color: 0x2c3238, roughness: 0.45, metalness: 0.82 });
+      const warnRimMat = matStd(0x82382b, 0.65, 0.3);
+      const steelMat = matPbr(wTex.forgedSteel, { color: 0xd4e2ed, roughness: 0.18, metalness: 0.94 });
+      addPart(g, sharedBox, grateMat, 0, 0.02, 0, 0.88, 0.04, 0.88, 0, 0, 0, false, true);
+      addPart(g, sharedBox, warnRimMat, 0, 0.025, 0, 0.76, 0.042, 0.76, 0, 0, 0, false, true);
+      const spikes = new THREE.Group();
+      spikes.userData.spikeGroup = true;
+      spikes.position.y = -0.24;
+      for (const [sx, sz] of [
+        [-0.22, -0.22],
+        [0.22, -0.22],
+        [0, 0],
+        [-0.22, 0.22],
+        [0.22, 0.22],
+      ]) {
+        addPart(spikes, sharedCone, steelMat, sx, 0.22, sz, 0.1, 0.44, 0.1, 0, 0, 0, true, false);
+      }
+      g.add(spikes);
+      break;
+    }
+    case 'CRYSTAL_HEAL': {
+      const stoneMat = matPbr(mTex.mossyRock, { color: 0x454f52, roughness: 0.92, bumpScale: 0.08 });
+      const cryCol = p.used ? 0x3b4d4a : 0x56f0b8;
+      const cryMat = matStd(cryCol, 0.12, 0.15, cryCol, p.used ? 0.15 : 1.7);
+      addPart(g, sharedCyl, stoneMat, 0, 0.16, 0, 0.46, 0.32, 0.46);
+      const orb = new THREE.Group();
+      orb.userData.shrineSigil = true;
+      addPart(orb, sharedOcta, cryMat, 0, 0.68, 0, 0.22, 0.42, 0.22, 0, 0, 0, false, false);
+      addPart(orb, sharedOcta, cryMat, -0.22, 0.48, 0.12, 0.12, 0.26, 0.12, 0.25, 0.4, 0.2, false, false);
+      addPart(orb, sharedOcta, cryMat, 0.21, 0.46, -0.1, 0.11, 0.24, 0.11, -0.2, -0.3, -0.2, false, false);
+      g.add(orb);
+      break;
+    }
+    case 'BOON_SHRINE': {
+      const altarMat = matPbr(wTex.cobble, { color: 0x59534c, roughness: 0.85, bumpScale: 0.08 });
+      const goldMat = matPbr(wTex.forgedSteel, { color: 0xe6b84c, roughness: 0.22, metalness: 0.92 });
+      const gemCol = p.used ? 0x44525c : 0x6ce8ff;
+      const gemMat = matStd(gemCol, 0.1, 0.15, gemCol, p.used ? 0.1 : 2.1);
+      addPart(g, sharedBox, altarMat, 0, 0.16, 0, 0.96, 0.32, 0.96);
+      addPart(g, sharedCyl, altarMat, 0, 0.56, 0, 0.34, 0.54, 0.34);
+      addPart(g, sharedBox, goldMat, 0, 0.86, 0, 0.68, 0.12, 0.68);
+      const sigil = addPart(g, sharedOcta, gemMat, 0, 1.32, 0, 0.24, 0.36, 0.24, 0, 0, 0, false, false);
+      sigil.userData.shrineSigil = true;
+      break;
+    }
+    case 'TRIAL_ALTAR': {
+      const darkStone = matPbr(mTex.mossyRock, { color: 0x3b2c2a, roughness: 0.9, bumpScale: 0.09 });
+      const bronzeMat = matPbr(wTex.forgedSteel, { color: 0xa66335, roughness: 0.32, metalness: 0.86 });
+      const flameCol = p.used ? 0x4a3d3b : 0xff4c29;
+      const gemMat = matStd(flameCol, 0.12, 0.1, flameCol, p.used ? 0.1 : 2.2);
+      addPart(g, sharedCyl, darkStone, 0, 0.2, 0, 0.5, 0.4, 0.5);
+      addPart(g, sharedCone, bronzeMat, 0, 0.65, 0, 0.44, 0.5, 0.44, Math.PI, 0, 0);
+      const sigil = addPart(g, sharedOcta, gemMat, 0, 1.15, 0, 0.24, 0.34, 0.24, 0, 0, 0, false, false);
+      sigil.userData.shrineSigil = true;
+      break;
+    }
+    case 'CURSED_ALTAR': {
+      const obsiMat = matPbr(wTex.cobble, { color: 0x221926, roughness: 0.72, bumpScale: 0.08 });
+      const orbCol = p.used ? 0x3a2e42 : 0xd04cff;
+      const orbMat = matStd(orbCol, 0.12, 0.1, orbCol, p.used ? 0.1 : 2.3);
+      addPart(g, sharedBox, obsiMat, 0, 0.24, 0, 0.82, 0.48, 0.82);
+      addPart(g, sharedCyl, obsiMat, 0, 0.68, 0, 0.24, 0.5, 0.24);
+      const sigil = addPart(g, sharedSphere, orbMat, 0, 1.18, 0, 0.24, 0.24, 0.24, 0, 0, 0, false, false);
+      sigil.userData.shrineSigil = true;
+      break;
+    }
+    case 'PEDDLER': {
+      const rugMat = matPbr(wTex.wovenTunic, { color: 0x6e2a38, roughness: 0.9 });
+      addPart(g, sharedBox, rugMat, 0, 0.025, 0.18, 1.24, 0.04, 1.14, 0, 0, 0, false, true);
+      const cloakMat = matPbr(wTex.wovenTunic, { color: 0x363952, roughness: 0.82 });
+      const trimMat = matStd(0xe8b448, 0.3, 0.6);
+      addPart(g, sharedCone, cloakMat, 0, 0.56, -0.08, 0.38, 1.04, 0.38);
+      addPart(g, sharedSphere, matStd(0x211e2b, 0.8, 0), 0, 1.02, -0.06, 0.22, 0.22, 0.22);
+      addPart(g, sharedOcta, matStd(0xffdf6b, 0.1, 0, 0xffaa2b, 1.6), 0.36, 0.66, 0.22, 0.11, 0.16, 0.11, 0, 0, 0, false, false);
+      addPart(g, sharedBox, trimMat, -0.38, 0.24, 0.26, 0.34, 0.44, 0.34);
+      const marker = addPart(g, sharedOcta, matStd(0xffdf6b, 0.1, 0.2, 0xffdf6b, 1.45), 0, 1.62, -0.06, 0.12, 0.18, 0.12, 0, 0, 0, false, false);
+      marker.userData.npcMarker = true;
+      break;
+    }
+    case 'CAMPFIRE': {
+      const stoneMat = matPbr(wTex.cobble, { color: 0x696057, roughness: 0.92, bumpScale: 0.08 });
+      const woodMat = matPbr(wTex.bark, { color: 0x523118, roughness: 0.95 });
+      const emberMat = matStd(0xff5212, 0.25, 0, 0xff3b08, 1.6);
+      const flameOuter = matStd(0xff8024, 0.08, 0, 0xff5a12, 2.5);
+      const flameCore = matStd(0xfff199, 0.05, 0, 0xffcf40, 2.8);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        addPart(g, rockChunkGeo, stoneMat, Math.cos(a) * 0.4, 0.08, Math.sin(a) * 0.4, 0.14, 0.11, 0.14, 0, a, 0);
+      }
+      addPart(g, sharedCyl, emberMat, 0, 0.05, 0, 0.28, 0.06, 0.28, 0, 0, 0, false, false);
+      addPart(g, sharedCyl, woodMat, 0, 0.14, 0, 0.075, 0.56, 0.075, 0.4, 0.5, 1.15);
+      addPart(g, sharedCyl, woodMat, 0, 0.14, 0, 0.075, 0.56, 0.075, -0.35, -0.6, -1.1);
+      const outer = addPart(g, sharedCone, flameOuter, 0, 0.36, 0, 0.22, 0.52, 0.22, 0, 0, 0, false, false);
+      const inner = addPart(g, sharedCone, flameCore, 0, 0.29, 0, 0.12, 0.32, 0.12, 0, 0, 0, false, false);
+      outer.userData.flame = true;
+      outer.userData.baseSy = 0.52;
+      outer.userData.phase = 0.4;
+      inner.userData.flame = true;
+      inner.userData.baseSy = 0.32;
+      inner.userData.phase = 1.7;
+      break;
+    }
     default:
       for (const [fx, fz, col] of [
         [-0.2, 0.1, 0xffe466],

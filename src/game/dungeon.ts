@@ -259,6 +259,33 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
       flashTimer: 0,
       shakeTimer: 0,
     });
+    // Tactical explosive barrels inside boss arena flanks
+    props.push({
+      id: uid(),
+      type: 'EXPLOSIVE_BARREL',
+      x: 7 * TILE_SIZE,
+      y: 8 * TILE_SIZE,
+      w: TILE_SIZE,
+      h: TILE_SIZE,
+      hp: 15,
+      maxHp: 15,
+      solid: true,
+      flashTimer: 0,
+      shakeTimer: 0,
+    });
+    props.push({
+      id: uid(),
+      type: 'EXPLOSIVE_BARREL',
+      x: 18 * TILE_SIZE,
+      y: 8 * TILE_SIZE,
+      w: TILE_SIZE,
+      h: TILE_SIZE,
+      hp: 15,
+      maxHp: 15,
+      solid: true,
+      flashTimer: 0,
+      shakeTimer: 0,
+    });
 
     const modFloor = ((floor - 1) % 9) + 1;
     const bossKind: EnemyKind =
@@ -350,6 +377,18 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
   const treasureRoom = rooms.find((r) => r.kind === 'COMBAT') ?? null;
   if (treasureRoom) treasureRoom.kind = 'TREASURE';
 
+  const shrineRoom = rooms.find((r) => r.kind === 'COMBAT') ?? null;
+  if (shrineRoom) shrineRoom.kind = 'SHRINE';
+
+  if (floor >= 2) {
+    const shopRoom = rooms.find((r) => r.kind === 'COMBAT') ?? null;
+    if (shopRoom) shopRoom.kind = 'SHOP';
+  }
+  if (floor >= 2) {
+    const challengeRoom = rooms.find((r) => r.kind === 'COMBAT') ?? null;
+    if (challengeRoom) challengeRoom.kind = 'CHALLENGE';
+  }
+
   applyWallFaces(tiles);
 
   const oreType: PropType =
@@ -415,6 +454,116 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
       continue;
     }
 
+    if (room.kind === 'SHRINE') {
+      props.push({
+        id: uid(),
+        type: 'BOON_SHRINE',
+        x: (room.centerX - 0.5) * TILE_SIZE,
+        y: (room.centerY - 0.5) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 999,
+        maxHp: 999,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+        used: false,
+      });
+      occupied.add(key(Math.floor(room.centerX), Math.floor(room.centerY)));
+      continue;
+    }
+
+    if (room.kind === 'SHOP') {
+      props.push({
+        id: uid(),
+        type: 'PEDDLER',
+        x: (room.centerX - 0.8) * TILE_SIZE,
+        y: (room.centerY - 0.5) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 999,
+        maxHp: 999,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+      });
+      props.push({
+        id: uid(),
+        type: 'CRYSTAL_HEAL',
+        x: (room.centerX + 0.9) * TILE_SIZE,
+        y: (room.centerY - 0.5) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 999,
+        maxHp: 999,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+        used: false,
+      });
+      if (floor >= 2) {
+        props.push({
+          id: uid(),
+          type: 'CURSED_ALTAR',
+          x: (room.x + 1.1) * TILE_SIZE,
+          y: (room.y + room.h - 1.7) * TILE_SIZE,
+          w: TILE_SIZE,
+          h: TILE_SIZE,
+          hp: 999,
+          maxHp: 999,
+          solid: true,
+          flashTimer: 0,
+          shakeTimer: 0,
+          used: false,
+        });
+      }
+      continue;
+    }
+
+    if (room.kind === 'CHALLENGE') {
+      props.push({
+        id: uid(),
+        type: 'TRIAL_ALTAR',
+        x: (room.centerX - 0.5) * TILE_SIZE,
+        y: (room.centerY - 0.5) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 999,
+        maxHp: 999,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+        used: false,
+      });
+      props.push({
+        id: uid(),
+        type: 'EXPLOSIVE_BARREL',
+        x: (room.x + 1.2) * TILE_SIZE,
+        y: (room.y + 1.2) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 16,
+        maxHp: 16,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+      });
+      props.push({
+        id: uid(),
+        type: 'EXPLOSIVE_BARREL',
+        x: (room.x + room.w - 2.2) * TILE_SIZE,
+        y: (room.y + room.h - 2.2) * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        hp: 16,
+        maxHp: 16,
+        solid: true,
+        flashTimer: 0,
+        shakeTimer: 0,
+      });
+      continue;
+    }
+
     // Treasure chest room
     if (room.kind === 'TREASURE') {
       props.push({
@@ -433,7 +582,7 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
       occupied.add(key(Math.floor(room.centerX), Math.floor(room.centerY)));
     }
 
-    // Scatter breakables & ore nodes around edges
+    // Scatter breakables, explosive barrels, and ore nodes around edges
     const propCount = randInt(2, 5);
     for (let i = 0; i < propCount; i++) {
       const px = randInt(room.x + 1, room.x + room.w - 2);
@@ -444,12 +593,14 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
 
       const roll = Math.random();
       const type: PropType =
-        roll < 0.36
+        roll < 0.34
           ? oreType
-          : roll < 0.58
+          : roll < 0.52
           ? 'CRATE'
-          : roll < 0.78
+          : roll < 0.68
           ? 'BARREL'
+          : roll < 0.84
+          ? 'EXPLOSIVE_BARREL'
           : 'BOULDER';
 
       props.push({
@@ -459,12 +610,35 @@ export function generateDungeonFloor(floor: number): DungeonFloor {
         y: py * TILE_SIZE,
         w: TILE_SIZE,
         h: TILE_SIZE,
-        hp: type.startsWith('ORE') ? 40 : type === 'BOULDER' ? 50 : 22,
-        maxHp: type.startsWith('ORE') ? 40 : type === 'BOULDER' ? 50 : 22,
+        hp: type.startsWith('ORE') ? 40 : type === 'BOULDER' ? 50 : type === 'EXPLOSIVE_BARREL' ? 16 : 22,
+        maxHp: type.startsWith('ORE') ? 40 : type === 'BOULDER' ? 50 : type === 'EXPLOSIVE_BARREL' ? 16 : 22,
         solid: true,
         flashTimer: 0,
         shakeTimer: 0,
       });
+    }
+
+    // Add spike trap hazard in combat/exit rooms (max 1-2 per room)
+    if ((room.kind === 'COMBAT' || room.kind === 'EXIT') && Math.random() < 0.72) {
+      const tx = Math.floor(room.centerX + (Math.random() < 0.5 ? -1 : 1));
+      const ty = Math.floor(room.centerY);
+      if (!occupied.has(key(tx, ty))) {
+        occupied.add(key(tx, ty));
+        props.push({
+          id: uid(),
+          type: 'SPIKE_TRAP',
+          x: tx * TILE_SIZE,
+          y: ty * TILE_SIZE,
+          w: TILE_SIZE,
+          h: TILE_SIZE,
+          hp: 999,
+          maxHp: 999,
+          solid: false,
+          flashTimer: 0,
+          shakeTimer: 0,
+          trapPhase: Math.random() * 3.0,
+        });
+      }
     }
 
     // Populate enemies
