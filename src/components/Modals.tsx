@@ -48,7 +48,7 @@ export function Modals({
       <div className="fixed inset-0 z-20 flex flex-col items-center justify-between py-12 px-6 overflow-hidden bg-[#140e09]">
         {/* Full-bleed key art backdrop with gentle atmospheric breathing motion */}
         <img
-          src="/src/assets/images/brambledeep_title_keyart_1797818937302.jpg"
+          src="src/assets/images/brambledeep_title_keyart_1797818937302.jpg"
           alt="Brambledeep Village and Mine Entrance at Twilight"
           referrerPolicy="no-referrer"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center keyart-drift"
@@ -292,7 +292,7 @@ export function Modals({
         <div className="parchment-panel rounded-xl overflow-hidden w-full max-w-xl">
           <div className="relative h-28 sm:h-32 w-full border-b-2 border-[#a8824e] overflow-hidden">
             <img
-              src="/src/assets/images/camp_header_forge_1797821239815.jpg"
+              src="src/assets/images/camp_header_forge_1797821239815.jpg"
               alt="Blacksmith Forge"
               className="w-full h-full object-cover"
             />
@@ -394,7 +394,7 @@ export function Modals({
         <div className="parchment-panel rounded-xl overflow-hidden w-full max-w-xl">
           <div className="relative h-28 sm:h-32 w-full border-b-2 border-[#a8824e] overflow-hidden">
             <img
-              src="/src/assets/images/camp_header_garden_1797821239131.jpg"
+              src="src/assets/images/camp_header_garden_1797821239131.jpg"
               alt="Herb Garden"
               className="w-full h-full object-cover"
             />

@@ -8,6 +8,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BiomePalette } from './constants';
 import {
   AnimatedCharRig,
+  applyKnightEquipment,
   clonePropModel,
   createAnimatedChar,
   getModelVersion,
@@ -598,6 +599,8 @@ export class ThreeWorldRenderer {
 
   private playerRig: PlayerRig | null = null;
   private playerAnimChar: AnimatedCharRig | null = null;
+  private playerAnimArmorTier = -1;
+  private playerAnimSwordTier = -1;
   private lastModelVersion = 0;
   private pillarModelLoadedOnMap = false;
   private currentMapKey = '';
@@ -1582,12 +1585,22 @@ export class ThreeWorldRenderer {
           this.playerRig = null;
         }
         this.playerAnimChar = anim;
+        this.playerAnimArmorTier = -1;
+        this.playerAnimSwordTier = -1;
         this.scene.add(anim.root);
       }
     }
 
     if (this.playerAnimChar) {
       const anim = this.playerAnimChar;
+      if (
+        this.playerAnimArmorTier !== state.armorTier ||
+        this.playerAnimSwordTier !== state.swordTier
+      ) {
+        this.playerAnimArmorTier = state.armorTier;
+        this.playerAnimSwordTier = state.swordTier;
+        applyKnightEquipment(anim, state.armorTier, state.swordTier);
+      }
       anim.root.position.set(x, 0, z);
       anim.root.rotation.y = yaw;
 
@@ -1702,14 +1715,50 @@ export class ThreeWorldRenderer {
       const t = state.time + e.id * 1.13;
 
       if (vis.animChar) {
-        if (e.flashTimer > 0) {
-          vis.animChar.play('Hit_A', true, 0.08);
-        } else if (e.state === 'TELEGRAPH' || e.state === 'ATTACK') {
-          vis.animChar.play(e.kind === 'ARCHER' ? '1H_Ranged_Shoot' : 'Spellcast_Shoot', true, 0.08);
-        } else if (Math.hypot(e.vx, e.vy) > 10) {
-          vis.animChar.play('Walking_A', false, 0.14);
+        if (e.kind.startsWith('SLIME_')) {
+          vis.animChar.play('Slime_Idle', false, 0.12);
+          if (e.state === 'TELEGRAPH') {
+            const pulse = Math.sin(t * 26) * 0.08;
+            vis.body.scale.set(1.26 + pulse, 0.65 - pulse, 1.24 + pulse);
+            vis.body.position.y = 0;
+          } else if (e.state === 'ATTACK') {
+            vis.body.scale.set(0.86, 1.22, 0.88);
+            vis.body.position.y = Math.sin(Math.min(1, e.stateTimer * 4) * Math.PI) * 0.58;
+          } else {
+            vis.body.scale.set(1, 1, 1);
+            vis.body.position.y = 0;
+          }
+        } else if (e.kind === 'BOSS_SLIME_KING') {
+          if (e.state === 'TELEGRAPH' || e.state === 'ATTACK') {
+            vis.animChar.play('Attack', true, 0.1);
+          } else if (Math.hypot(e.vx, e.vy) > 8) {
+            vis.animChar.play('Walk', false, 0.14);
+          } else {
+            vis.animChar.play('IdleFinal', false, 0.16);
+          }
+          if (vis.extra[0]) {
+            vis.extra[0].position.y = 2.38 + Math.sin(t * 3.2) * 0.06;
+          }
+        } else if (e.kind === 'BOSS_FROST_WARDEN') {
+          if (e.flashTimer > 0) {
+            vis.animChar.play('Hit_A', true, 0.08);
+          } else if (e.state === 'TELEGRAPH' || e.state === 'ATTACK') {
+            vis.animChar.play('2H_Melee_Attack_Chop', true, 0.08);
+          } else if (Math.hypot(e.vx, e.vy) > 10) {
+            vis.animChar.play('Running_A', false, 0.14);
+          } else {
+            vis.animChar.play('Idle', false, 0.16);
+          }
         } else {
-          vis.animChar.play('Idle', false, 0.16);
+          if (e.flashTimer > 0) {
+            vis.animChar.play('Hit_A', true, 0.08);
+          } else if (e.state === 'TELEGRAPH' || e.state === 'ATTACK') {
+            vis.animChar.play(e.kind === 'ARCHER' ? '1H_Ranged_Shoot' : 'Spellcast_Shoot', true, 0.08);
+          } else if (Math.hypot(e.vx, e.vy) > 10) {
+            vis.animChar.play('Walking_A', false, 0.14);
+          } else {
+            vis.animChar.play('Idle', false, 0.16);
+          }
         }
         vis.animChar.update(state.dt);
       } else if (isSlime) {

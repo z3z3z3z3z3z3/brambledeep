@@ -12,9 +12,9 @@ import { pixelAtlas } from '../game/pixelAtlas';
 import { EnemyKind, HudSnapshot, ToolSlot } from '../game/types';
 
 const BOSS_PORTRAITS: Partial<Record<EnemyKind, string>> = {
-  BOSS_SLIME_KING: '/src/assets/images/boss_portrait_slime_king_1797820550538.jpg',
-  BOSS_FROST_WARDEN: '/src/assets/images/boss_portrait_frost_warden_1797820551064.jpg',
-  BOSS_CINDER_COLOSSUS: '/src/assets/images/boss_portrait_cinder_colossus_1797820552631.jpg',
+  BOSS_SLIME_KING: 'src/assets/images/boss_portrait_slime_king_1797820550538.jpg',
+  BOSS_FROST_WARDEN: 'src/assets/images/boss_portrait_frost_warden_1797820551064.jpg',
+  BOSS_CINDER_COLOSSUS: 'src/assets/images/boss_portrait_cinder_colossus_1797820552631.jpg',
 };
 
 interface GameHudProps {
@@ -87,7 +87,7 @@ export function GameHud({
         <div className="pointer-events-auto wood-panel rounded-lg p-2 sm:p-2.5 flex items-center gap-2.5 min-w-[248px] sm:min-w-[285px]">
           <div className="relative shrink-0 w-14 h-14 sm:w-16 sm:h-16 rounded-md overflow-hidden border-2 border-[#c8964e] bg-[#1f130c] shadow-inner">
             <img
-              src="/src/assets/images/hero_portrait_explorer_1797821237682.jpg"
+              src="src/assets/images/hero_portrait_explorer_1797821237682.jpg"
               alt="Explorer"
               className="w-full h-full object-cover object-top"
             />

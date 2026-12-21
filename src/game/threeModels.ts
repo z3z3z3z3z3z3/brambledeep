@@ -201,11 +201,6 @@ const heroBladeGeo = makeHeroBladeGeo();
 
 // --- Materials Helpers ---
 
-const inkMat = new THREE.MeshBasicMaterial({
-  color: 0x0e0807,
-  side: THREE.BackSide,
-});
-
 function matPbr(
   tex: PbrTexSet,
   opts: {
@@ -305,7 +300,7 @@ function addPart(
   rz = 0,
   castShadow = true,
   receiveShadow = true,
-  outline = 0,
+  _outline = 0,
 ): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
@@ -313,11 +308,6 @@ function addPart(
   m.rotation.set(rx, ry, rz);
   m.castShadow = castShadow;
   m.receiveShadow = receiveShadow;
-  if (outline > 0) {
-    const out = new THREE.Mesh(geo, inkMat);
-    out.scale.setScalar(1 + outline);
-    m.add(out);
-  }
   parent.add(m);
   return m;
 }
@@ -649,17 +639,78 @@ export function buildEnemy3D(e: Enemy): EnemyVisual {
 
   switch (e.kind) {
     case 'SLIME_GREEN':
-      built = buildSlime3D(e, texs.slimeGreen, texs.bone, { core: 0xc2ff4a, edge: 0x1a3812, pustule: 0xd9e838, eye: 0xdcff59 });
-      break;
     case 'SLIME_FROST':
-      built = buildSlime3D(e, texs.slimeFrost, texs.bone, { core: 0x99f0ff, edge: 0x132c40, pustule: 0x8ae8ff, eye: 0x7af2ff });
+    case 'SLIME_MAGMA': {
+      const cfg =
+        e.kind === 'SLIME_FROST'
+          ? { tint: 0x6ce2ff, emissive: 0x1678a8, edge: 0x132c40 }
+          : e.kind === 'SLIME_MAGMA'
+          ? { tint: 0xff8c2e, emissive: 0xb82e09, edge: 0x451109 }
+          : { tint: 0x94f046, emissive: 0x2c7814, edge: 0x1a3812 };
+      const rig = createAnimatedChar('slime', 0.92, {
+        tintHex: cfg.tint,
+        emissiveHex: cfg.emissive,
+        emissiveIntensity: 0.34,
+        roughness: 0.16,
+        metalness: 0.04,
+      });
+      if (rig) {
+        const root = new THREE.Group();
+        const body = new THREE.Group();
+        body.add(rig.root);
+        root.add(body);
+        const puddleMat = matPhys(cfg.edge, {
+          roughness: 0.06,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.72,
+        });
+        addPart(root, sharedCyl, puddleMat, 0, 0.014, 0, 0.66, 0.02, 0.62, 0, 0, 0, false, true);
+        built = { root, body, extra: [], animChar: rig };
+        break;
+      }
+      if (e.kind === 'SLIME_FROST') {
+        built = buildSlime3D(e, texs.slimeFrost, texs.bone, { core: 0x99f0ff, edge: 0x132c40, pustule: 0x8ae8ff, eye: 0x7af2ff });
+      } else if (e.kind === 'SLIME_MAGMA') {
+        built = buildSlime3D(e, texs.slimeMagma, texs.bone, { core: 0xffc838, edge: 0x451109, pustule: 0xff8c1a, eye: 0xffe44d });
+      } else {
+        built = buildSlime3D(e, texs.slimeGreen, texs.bone, { core: 0xc2ff4a, edge: 0x1a3812, pustule: 0xd9e838, eye: 0xdcff59 });
+      }
       break;
-    case 'SLIME_MAGMA':
-      built = buildSlime3D(e, texs.slimeMagma, texs.bone, { core: 0xffc838, edge: 0x451109, pustule: 0xff8c1a, eye: 0xffe44d });
-      break;
-    case 'BOSS_SLIME_KING':
+    }
+    case 'BOSS_SLIME_KING': {
+      const rig = createAnimatedChar('maw_gooey', 2.45, {
+        tintHex: 0x94ff47,
+        emissiveHex: 0x2f8c12,
+        emissiveIntensity: 0.35,
+        roughness: 0.18,
+      });
+      if (rig) {
+        const root = new THREE.Group();
+        const body = new THREE.Group();
+        body.add(rig.root);
+        root.add(body);
+        addPart(root, thinRingGeo, matStd(0xa3ff54, 0.2, 0, 0x6ce826, 1.15), 0, 0.03, 0, 1.75, 1.75, 1, -Math.PI / 2, 0, 0, false, false);
+        const vineMat = matStd(0x213d16, 0.8, 0.05);
+        addPart(body, brambleVineA, vineMat, 0, 0.1, 0, 1.9, 1.7, 1.9);
+        addPart(body, brambleVineB, vineMat, 0, 0.1, 0, 1.95, 1.6, 1.95, 0.08, 0.5, -0.06);
+        const crownMat = matStd(0xe8b538, 0.24, 0.9, 0x704908, 0.25);
+        const rubyMat = matPhys(0xff2e2e, { roughness: 0.05, clearcoat: 1.0, emissive: 0xa61212, emissiveIntensity: 0.85 });
+        const crown = new THREE.Group();
+        crown.position.set(0, 2.38, 0);
+        addPart(crown, sharedCyl, crownMat, 0, 0, 0, 0.44, 0.22, 0.44, 0, 0, -0.08);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          addPart(crown, sharedCone, crownMat, Math.cos(a) * 0.4, 0.22, Math.sin(a) * 0.4, 0.11, 0.34, 0.11, 0, 0, -0.08);
+        }
+        addPart(crown, sharedOcta, rubyMat, 0, 0.04, 0.45, 0.09, 0.12, 0.06, 0, 0, 0, false, false);
+        body.add(crown);
+        built = { root, body, extra: [crown], animChar: rig };
+        break;
+      }
       built = buildSlime3D(e, texs.slimeKing, texs.bone, { core: 0xd6ff4a, edge: 0x14330c, pustule: 0xebe036, eye: 0xffe842, isKing: true });
       break;
+    }
     case 'BAT': {
       // Sculpted terrifying cave bat with scalloped extruded leather wing membranes!
       const root = new THREE.Group();
@@ -739,8 +790,10 @@ export function buildEnemy3D(e: Enemy): EnemyVisual {
       break;
     }
     case 'ARCHER': {
-      // Real rigged CC0 hooded Rogue archer model with skeletal animations (fallback to sculpted skeleton)
-      const rig = createAnimatedChar('rogue', 1.48);
+      // Real rigged CC0 hooded Rogue archer model with skeletal animations (clean 1H Crossbow setup)
+      const rig = createAnimatedChar('rogue', 1.48, {
+        hideNodes: ['2H_Crossbow', 'Knife', 'Knife_Offhand', 'Throwable'],
+      });
       if (rig) {
         built = { root: rig.root, body: rig.root, extra: [], animChar: rig };
         break;
@@ -781,8 +834,10 @@ export function buildEnemy3D(e: Enemy): EnemyVisual {
       break;
     }
     case 'SHAMAN': {
-      // Real rigged CC0 arcane Mage model with skeletal animations (fallback to sculpted mushroom shaman)
-      const rig = createAnimatedChar('mage', 1.52);
+      // Real rigged CC0 arcane Mage model with skeletal animations (clean Staff + Spellbook setup)
+      const rig = createAnimatedChar('mage', 1.52, {
+        hideNodes: ['1H_Wand', 'Spellbook_open'],
+      });
       if (rig) {
         built = { root: rig.root, body: rig.root, extra: [], animChar: rig };
         break;
@@ -818,6 +873,39 @@ export function buildEnemy3D(e: Enemy): EnemyVisual {
       break;
     }
     case 'BOSS_FROST_WARDEN': {
+      // Rigged CC0 Skeleton Warrior Lich Boss with glacial armor tint & attached frost scythe!
+      const rig = createAnimatedChar('skeleton_warrior', 2.42, {
+        tintHex: 0x8ce2ff,
+        emissiveHex: 0x1882c4,
+        emissiveIntensity: 0.42,
+        metalness: 0.45,
+        roughness: 0.34,
+      });
+      if (rig) {
+        const root = new THREE.Group();
+        const body = new THREE.Group();
+        body.add(rig.root);
+        root.add(body);
+        const armorMat = matPbr(texs.glacialIce, { roughness: 0.18, metalness: 0.65, bumpScale: 0.08, emissive: 0x2ec2ff, emissiveIntensity: 0.72 });
+        const darkSteel = matStd(0x1b2c40, 0.25, 0.9);
+        const coreMat = matStd(0xe8fdff, 0.06, 0, 0x5be8ff, 2.0);
+        addPart(root, thinRingGeo, matStd(0x62e2ff, 0.2, 0, 0x3fcfff, 1.15), 0, 0.03, 0, 1.7, 1.7, 1, -Math.PI / 2, 0, 0, false, false);
+        const handSlot = rig.inner.getObjectByName('handslot.r');
+        const scythe = new THREE.Group();
+        addPart(scythe, sharedCyl, darkSteel, 0, 0.55, 0, 0.045, 2.05, 0.045, 0, 0, 0);
+        addPart(scythe, scytheBladeGeo, armorMat, -0.04, 1.48, 0.08, 0.9, 0.92, 1.0, 0, 0.1, -0.08);
+        addPart(scythe, sharedOcta, coreMat, -0.02, 1.48, 0.1, 0.11, 0.15, 0.08, 0, 0, 0, false, false);
+        if (handSlot) {
+          scythe.rotation.set(0, Math.PI / 2, 0);
+          scythe.position.set(0, 0.03, 0);
+          handSlot.add(scythe);
+        } else {
+          scythe.position.set(0.68, 0.85, 0.25);
+          body.add(scythe);
+        }
+        built = { root, body, extra: [], animChar: rig };
+        break;
+      }
       // Towering glacial lich-knight boss with faceted PBR ice-crystal armor, rippling cape & curved crescent scythe!
       const root = new THREE.Group();
       const body = new THREE.Group();
