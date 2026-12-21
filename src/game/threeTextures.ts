@@ -1182,14 +1182,14 @@ export function getWorldTextures(): Record<string, PbrTexSet> {
 export function getTerrainTextures(): Record<string, PbrTexSet> {
   if (cachedTerrainSets) return cachedTerrainSets;
   cachedTerrainSets = attachNormals({
-    mineFloorMoss: buildRealisticMineFloor(1101, [40, 36, 32], [52, 47, 41], [66, 78, 48], 0.85),
-    mineFloorFrost: buildRealisticMineFloor(1102, [28, 38, 48], [38, 51, 64], [82, 128, 152], 1.15),
-    mineFloorEmber: buildRealisticMineFloor(1103, [35, 24, 21], [48, 31, 27], [135, 56, 26], 0.45),
-    mineWallMoss: buildRealisticMineWall(1201, [34, 30, 26], [54, 48, 41], [16, 14, 12]),
-    mineWallFrost: buildRealisticMineWall(1202, [24, 34, 44], [42, 58, 72], [11, 16, 22]),
-    mineWallEmber: buildRealisticMineWall(1203, [34, 19, 16], [58, 31, 25], [15, 8, 7]),
-    campGrass: buildMoodyGround(1301, '#314a28', '#25381e', '#466134', false),
-    campDirt: buildMoodyGround(1302, '#4d3c2b', '#382a1d', '#634f3b', true),
+    mineFloorMoss: buildRealisticMineFloor(1101, [78, 74, 68], [94, 88, 80], [88, 122, 74], 0.9),
+    mineFloorFrost: buildRealisticMineFloor(1102, [60, 78, 96], [76, 98, 118], [118, 186, 222], 1.2),
+    mineFloorEmber: buildRealisticMineFloor(1103, [76, 54, 48], [92, 64, 56], [196, 86, 42], 0.55),
+    mineWallMoss: buildRealisticMineWall(1201, [70, 66, 61], [94, 88, 80], [26, 24, 22]),
+    mineWallFrost: buildRealisticMineWall(1202, [54, 74, 94], [76, 102, 126], [20, 28, 38]),
+    mineWallEmber: buildRealisticMineWall(1203, [74, 46, 42], [100, 60, 52], [26, 14, 14]),
+    campGrass: buildMoodyGround(1301, '#4b6e39', '#39572b', '#638a47', false),
+    campDirt: buildMoodyGround(1302, '#785c42', '#5c4530', '#947455', true),
   }, 3.1);
   return cachedTerrainSets;
 }

@@ -217,10 +217,10 @@ function makeFloorBumpTexture(style: 'GRASS' | 'STONE' | 'DIRT' | 'WOOD' | 'SOIL
 const CINEMATIC_GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.42 },
-    uSaturation: { value: 1.06 },
-    uContrast: { value: 1.13 },
-    uShadowTint: { value: new THREE.Color(0x0e2220) },
+    uVignette: { value: 0.28 },
+    uSaturation: { value: 1.1 },
+    uContrast: { value: 1.05 },
+    uShadowTint: { value: new THREE.Color(0x10282a) },
     uHighlightTint: { value: new THREE.Color(0xffe8cc) },
   },
   vertexShader: /* glsl */ `
@@ -243,20 +243,23 @@ const CINEMATIC_GRADE_SHADER = {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 col = max(vec3(0.0), texel.rgb);
 
-      // Subtle split-tone shadows / highlights
+      // Gentle HDR-safe linear split-toning (tints shadows without crushing blacks)
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col, col * (vec3(0.92) + uShadowTint * 0.45), (1.0 - smoothstep(0.0, 0.45, lum)) * 0.38);
-      col = mix(col, col * uHighlightTint, smoothstep(0.45, 1.1, lum) * 0.14);
+      float shadowMask = 1.0 - smoothstep(0.0, 0.32, lum);
+      col += uShadowTint * shadowMask * 0.045;
+      col = mix(col, col * uHighlightTint, smoothstep(0.35, 1.15, lum) * 0.14);
 
-      // Micro-contrast & crisp saturation lift
-      col = (col - 0.5) * uContrast + 0.5;
+      // Linear pivot contrast around 18% middle gray (0.0 stays 0.0, zero black-crush!)
+      col = pow(max(col, vec3(0.0)) / 0.18, vec3(uContrast)) * 0.18;
+
+      // Clean jewel-toned saturation lift
       float newLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(newLum), col, uSaturation);
 
-      // Soft cinematic lens vignette
+      // Soft outer corner framing vignette (keeps center combat arena bright & readable)
       vec2 center = vUv - 0.5;
       float dist = dot(center, center);
-      float vig = smoothstep(0.18, 0.82, dist * 1.45);
+      float vig = smoothstep(0.24, 0.9, dist * 1.35);
       col *= (1.0 - vig * uVignette);
 
       gl_FragColor = vec4(max(vec3(0.0), col), texel.a);
@@ -358,42 +361,50 @@ function makeLightShaftMaterial(colorHex: number, opacity = 0.09): THREE.ShaderM
 
 function makeHadesMoodEnv(pmrem: THREE.PMREMGenerator): THREE.WebGLRenderTarget {
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0b1019);
+  envScene.background = new THREE.Color(0x1b2738);
 
-  // Dark obsidian interior sphere with moody jewel-toned directional bounce cards (no bright white softboxes)
-  const hemi = new THREE.HemisphereLight(0x2d485e, 0x0b0712, 1.1);
-  envScene.add(hemi);
+  const disposables: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+  const addCard = (
+    w: number,
+    h: number,
+    color: THREE.Color,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.lookAt(0, 0, 0);
+    envScene.add(mesh);
+    disposables.push({ geo, mat });
+  };
 
-  const warmPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(8, 6),
-    new THREE.MeshBasicMaterial({ color: 0x8f4e24, side: THREE.DoubleSide }),
-  );
-  warmPanel.position.set(8, 5, 6);
-  warmPanel.lookAt(0, 0, 0);
+  // Enclosed HDR gradient dome + warm/cool dual-tone specular cards for crisp Hades reflections
+  const domeGeo = new THREE.SphereGeometry(20, 16, 12);
+  const domeMat = new THREE.MeshStandardMaterial({
+    color: 0x263c54,
+    roughness: 0.9,
+    metalness: 0.0,
+    side: THREE.BackSide,
+  });
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  const domeLight = new THREE.HemisphereLight(0x5280a8, 0x241634, 2.2);
+  envScene.add(dome, domeLight);
+  disposables.push({ geo: domeGeo, mat: domeMat });
 
-  const coolPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(10, 7),
-    new THREE.MeshBasicMaterial({ color: 0x1e5c6b, side: THREE.DoubleSide }),
-  );
-  coolPanel.position.set(-8, 6, -8);
-  coolPanel.lookAt(0, 0, 0);
+  // Warm key softbox (left-front) + cool cyan/emerald rim softbox (right-back) + sky/ground accents
+  addCard(10, 7, new THREE.Color(2.4, 1.55, 0.88), -9, 6, 5);
+  addCard(11, 7, new THREE.Color(0.55, 1.85, 2.15), 10, 5, -9);
+  addCard(12, 8, new THREE.Color(0.75, 1.1, 1.55), 0, 11, 0);
+  addCard(12, 8, new THREE.Color(0.45, 0.25, 0.42), 0, -9, 0);
 
-  const violetBounce = new THREE.Mesh(
-    new THREE.PlaneGeometry(10, 5),
-    new THREE.MeshBasicMaterial({ color: 0x261438, side: THREE.DoubleSide }),
-  );
-  violetBounce.position.set(0, -6, 0);
-  violetBounce.lookAt(0, 0, 0);
-
-  envScene.add(warmPanel, coolPanel, violetBounce);
   const rt = pmrem.fromScene(envScene, 0.04);
-
-  warmPanel.geometry.dispose();
-  (warmPanel.material as THREE.Material).dispose();
-  coolPanel.geometry.dispose();
-  (coolPanel.material as THREE.Material).dispose();
-  violetBounce.geometry.dispose();
-  (violetBounce.material as THREE.Material).dispose();
+  for (const d of disposables) {
+    d.geo.dispose();
+    d.mat.dispose();
+  }
   return rt;
 }
 
@@ -690,7 +701,7 @@ export class ThreeWorldRenderer {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
@@ -704,27 +715,28 @@ export class ThreeWorldRenderer {
     mount.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x141a24);
-    this.scene.fog = new THREE.Fog(0x141a24, 21, 50);
+    this.scene.background = new THREE.Color(0x1a2230);
+    this.scene.fog = new THREE.Fog(0x1a2230, 25, 58);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = makeHadesMoodEnv(pmrem);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.34;
+    this.scene.environmentIntensity = 0.58;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.4, 140);
     this.camera.position.set(0, 11.4, 9.6);
     this.camera.lookAt(0, 0, 0);
 
-    // Hades-inspired warm-key / saturated cool-rim / deep jewel-shadow rig
-    this.hemiLight = new THREE.HemisphereLight(0x527496, 0x16101c, 0.52);
+    // Hades-inspired 3-point warm-key / jewel-shadow fill / opposite vivid back-rim rig
+    this.hemiLight = new THREE.HemisphereLight(0x7ca2cf, 0x241a2b, 0.88);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffce99, 1.35);
-    this.keyLight.position.set(9, 17, 6);
+    this.keyLight = new THREE.DirectionalLight(0xffd6a3, 2.2);
+    this.keyLight.position.set(-10, 16, 5);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.radius = 2.4;
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 55;
     const d = 14;
@@ -732,25 +744,25 @@ export class ThreeWorldRenderer {
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.03;
+    this.keyLight.shadow.bias = -0.00035;
+    this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    // Saturated Hades back-rim light separating characters & rock silhouettes cleanly
-    this.rimLight = new THREE.DirectionalLight(0x45c8b5, 1.25);
-    this.rimLight.position.set(-10, 10, -13);
+    // Opposite vivid Hades rim light separating characters & rock silhouettes cleanly
+    this.rimLight = new THREE.DirectionalLight(0x40ebba, 1.5);
+    this.rimLight.position.set(11, 9, -11);
     this.scene.add(this.rimLight);
 
-    // Subtle warm personal lantern aura (accentuates hero without washing out shadows)
-    this.playerLight = new THREE.PointLight(0xffb45c, 1.1, 8.5, 1.85);
-    this.playerLight.position.set(0, 1.85, 0);
+    // Wide, gentle personal lantern aura (positioned high enough not to blow out hero helmet)
+    this.playerLight = new THREE.PointLight(0xffb45c, 1.15, 11.5, 1.5);
+    this.playerLight.position.set(0, 2.75, 0);
     this.scene.add(this.playerLight);
 
     // Pre-allocate small pool of warm flickering torchlights in dungeons
     const maxSconces = this.isSoftwareGl ? 2 : 6;
     for (let i = 0; i < maxSconces; i++) {
-      const pl = new THREE.PointLight(0xff8e36, 0, 9.6, 1.8);
+      const pl = new THREE.PointLight(0xff923d, 0, 12.0, 1.45);
       pl.visible = false;
       this.scene.add(pl);
       this.sconceLights.push(pl);
@@ -888,11 +900,11 @@ export class ThreeWorldRenderer {
     this.contactShadowMesh.frustumCulled = false;
     this.scene.add(this.contactShadowMesh);
 
-    // Subtle restrained HDR Bloom + Gritty Filmic Color Grading on hardware WebGL
+    // Subtle restrained HDR Bloom + Hades Filmic Split-Tone Grading on hardware WebGL
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.4, 0.85);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.35, 0.95);
       this.composer.addPass(this.bloomPass);
       this.gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
       this.composer.addPass(this.gradePass);
@@ -985,111 +997,111 @@ export class ThreeWorldRenderer {
     const worldTex = getWorldTextures();
 
     if (!inDungeon) {
-      // Crossroads / twilight dusk camp: crisp warm sunset key vs cool blue-slate shadow fill
-      const sky = 0x141a24;
+      // Twilight camp: warm golden sunset key vs cool blue-slate shadow fill
+      const sky = 0x1a2230;
       this.scene.background = new THREE.Color(sky);
-      this.scene.fog = new THREE.Fog(sky, 21, 50);
-      this.scene.environmentIntensity = 0.38;
-      this.hemiLight.color.setHex(0x5a7ba3);
-      this.hemiLight.groundColor.setHex(0x1a131c);
-      this.hemiLight.intensity = 0.56;
-      this.keyLight.color.setHex(0xffcc8f);
-      this.keyLight.intensity = 1.38;
-      this.rimLight.color.setHex(0x5ca4e6);
-      this.rimLight.intensity = 0.95;
-      this.renderer.toneMappingExposure = 1.04;
+      this.scene.fog = new THREE.Fog(sky, 25, 58);
+      this.scene.environmentIntensity = 0.62;
+      this.hemiLight.color.setHex(0x7ca2cf);
+      this.hemiLight.groundColor.setHex(0x2d2428);
+      this.hemiLight.intensity = 0.92;
+      this.keyLight.color.setHex(0xffd296);
+      this.keyLight.intensity = 2.3;
+      this.rimLight.color.setHex(0x6cb8ff);
+      this.rimLight.intensity = 1.1;
+      this.renderer.toneMappingExposure = 1.06;
       this.playerLight.color.setHex(0xffb45c);
-      this.basePlayerLightIntensity = 0.75;
-      this.playerLight.intensity = 0.75;
-      moteMat.color.setHex(0xc9b478);
+      this.basePlayerLightIntensity = 0.55;
+      this.playerLight.intensity = 0.55;
+      moteMat.color.setHex(0xd9c282);
     } else if (biome.id === 'FROST_CAVERN') {
-      // Styx / Elysium mood: deep sapphire darkness, moonlight key, electric glacial rim
-      const fogCol = 0x070c16;
+      // Styx / Elysium mood: deep sapphire shadows, crisp moonlight key, electric glacial rim
+      const fogCol = 0x0b1322;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.Fog(fogCol, 18.5, 43);
-      this.scene.environmentIntensity = 0.3;
-      this.hemiLight.color.setHex(0x4679a8);
-      this.hemiLight.groundColor.setHex(0x0e0c1c);
-      this.hemiLight.intensity = 0.48;
-      this.keyLight.color.setHex(0xd6efff);
-      this.keyLight.intensity = 1.25;
-      this.rimLight.color.setHex(0x48c2ff);
-      this.rimLight.intensity = 1.45;
-      this.renderer.toneMappingExposure = 1.04;
-      this.playerLight.color.setHex(0x9fe0ff);
-      this.basePlayerLightIntensity = 1.1;
-      this.playerLight.intensity = 1.1;
-      moteMat.color.setHex(0x7fb4cc);
+      this.scene.fog = new THREE.Fog(fogCol, 22, 52);
+      this.scene.environmentIntensity = 0.55;
+      this.hemiLight.color.setHex(0x568bc2);
+      this.hemiLight.groundColor.setHex(0x1a1a34);
+      this.hemiLight.intensity = 0.85;
+      this.keyLight.color.setHex(0xe0f4ff);
+      this.keyLight.intensity = 2.1;
+      this.rimLight.color.setHex(0x4fd4ff);
+      this.rimLight.intensity = 1.65;
+      this.renderer.toneMappingExposure = 1.06;
+      this.playerLight.color.setHex(0xa8e4ff);
+      this.basePlayerLightIntensity = 1.15;
+      this.playerLight.intensity = 1.15;
+      moteMat.color.setHex(0x91cae6);
     } else if (biome.id === 'EMBER_CORE') {
-      // Asphodel mood: deep plum-charcoal shadows, warm ember key, blazing crimson-orange rim
-      const fogCol = 0x12070a;
+      // Asphodel mood: rich plum-indigo shadows, warm furnace key, blazing crimson-orange rim
+      const fogCol = 0x1a0b12;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.Fog(fogCol, 18.5, 43);
-      this.scene.environmentIntensity = 0.28;
-      this.hemiLight.color.setHex(0x8c4738);
-      this.hemiLight.groundColor.setHex(0x160712);
-      this.hemiLight.intensity = 0.48;
-      this.keyLight.color.setHex(0xffbe8a);
-      this.keyLight.intensity = 1.28;
-      this.rimLight.color.setHex(0xff5424);
-      this.rimLight.intensity = 1.5;
-      this.renderer.toneMappingExposure = 1.04;
-      this.playerLight.color.setHex(0xffa452);
-      this.basePlayerLightIntensity = 1.15;
-      this.playerLight.intensity = 1.15;
-      moteMat.color.setHex(0xd47135);
+      this.scene.fog = new THREE.Fog(fogCol, 22, 52);
+      this.scene.environmentIntensity = 0.52;
+      this.hemiLight.color.setHex(0x94584c);
+      this.hemiLight.groundColor.setHex(0x261226);
+      this.hemiLight.intensity = 0.85;
+      this.keyLight.color.setHex(0xffcfa0);
+      this.keyLight.intensity = 2.2;
+      this.rimLight.color.setHex(0xff5a24);
+      this.rimLight.intensity = 1.7;
+      this.renderer.toneMappingExposure = 1.06;
+      this.playerLight.color.setHex(0xffaa5c);
+      this.basePlayerLightIntensity = 1.2;
+      this.playerLight.intensity = 1.2;
+      moteMat.color.setHex(0xe88242);
     } else {
-      // Mossy Mines (Tartarus mood): crisp warm key + emerald-teal rim + deep obsidian shadows
-      const fogCol = 0x080b10;
+      // Mossy Mines (Tartarus mood): cool teal-plum shadows, warm amber key, vivid emerald rim
+      const fogCol = 0x0b1116;
       this.scene.background = new THREE.Color(fogCol);
-      this.scene.fog = new THREE.Fog(fogCol, 18.5, 43);
-      this.scene.environmentIntensity = 0.28;
-      this.hemiLight.color.setHex(0x3b635e);
-      this.hemiLight.groundColor.setHex(0x100b18);
-      this.hemiLight.intensity = 0.48;
-      this.keyLight.color.setHex(0xffd2a1);
-      this.keyLight.intensity = 1.28;
-      this.rimLight.color.setHex(0x3be0a8);
-      this.rimLight.intensity = 1.35;
-      this.renderer.toneMappingExposure = 1.04;
-      this.playerLight.color.setHex(0xffb45c);
+      this.scene.fog = new THREE.Fog(fogCol, 22, 52);
+      this.scene.environmentIntensity = 0.55;
+      this.hemiLight.color.setHex(0x4e807a);
+      this.hemiLight.groundColor.setHex(0x1c172b);
+      this.hemiLight.intensity = 0.85;
+      this.keyLight.color.setHex(0xffd8a8);
+      this.keyLight.intensity = 2.15;
+      this.rimLight.color.setHex(0x40ebba);
+      this.rimLight.intensity = 1.55;
+      this.renderer.toneMappingExposure = 1.06;
+      this.playerLight.color.setHex(0xffb866);
       this.basePlayerLightIntensity = 1.15;
       this.playerLight.intensity = 1.15;
-      moteMat.color.setHex(0x9e8c6a);
+      moteMat.color.setHex(0xb8a378);
     }
 
-    // Hades-style jewel-toned split grading (deep colored shadows + crisp contrast)
+    // Hades-style jewel-toned split grading (preserves all shadow detail)
     if (this.gradePass) {
       if (!inDungeon) {
-        this.gradePass.uniforms.uVignette.value = 0.34;
-        this.gradePass.uniforms.uSaturation.value = 1.05;
-        this.gradePass.uniforms.uContrast.value = 1.1;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x12182b);
-        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffe4c2);
-      } else if (biome.id === 'FROST_CAVERN') {
-        this.gradePass.uniforms.uVignette.value = 0.42;
+        this.gradePass.uniforms.uVignette.value = 0.22;
         this.gradePass.uniforms.uSaturation.value = 1.08;
-        this.gradePass.uniforms.uContrast.value = 1.13;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x0e1836);
+        this.gradePass.uniforms.uContrast.value = 1.04;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x182238);
+        this.gradePass.uniforms.uHighlightTint.value.setHex(0xffe6c7);
+      } else if (biome.id === 'FROST_CAVERN') {
+        this.gradePass.uniforms.uVignette.value = 0.28;
+        this.gradePass.uniforms.uSaturation.value = 1.1;
+        this.gradePass.uniforms.uContrast.value = 1.05;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x122248);
         this.gradePass.uniforms.uHighlightTint.value.setHex(0xdcf4ff);
       } else if (biome.id === 'EMBER_CORE') {
-        this.gradePass.uniforms.uVignette.value = 0.44;
-        this.gradePass.uniforms.uSaturation.value = 1.1;
-        this.gradePass.uniforms.uContrast.value = 1.14;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x260916);
+        this.gradePass.uniforms.uVignette.value = 0.3;
+        this.gradePass.uniforms.uSaturation.value = 1.12;
+        this.gradePass.uniforms.uContrast.value = 1.06;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x361028);
         this.gradePass.uniforms.uHighlightTint.value.setHex(0xffd7b0);
       } else {
-        this.gradePass.uniforms.uVignette.value = 0.42;
-        this.gradePass.uniforms.uSaturation.value = 1.06;
-        this.gradePass.uniforms.uContrast.value = 1.13;
-        this.gradePass.uniforms.uShadowTint.value.setHex(0x0e2220);
+        this.gradePass.uniforms.uVignette.value = 0.28;
+        this.gradePass.uniforms.uSaturation.value = 1.1;
+        this.gradePass.uniforms.uContrast.value = 1.05;
+        this.gradePass.uniforms.uShadowTint.value.setHex(0x122c2a);
         this.gradePass.uniforms.uHighlightTint.value.setHex(0xffe8cc);
       }
     }
 
     // Extended ground apron beyond the playable area
     if (!inDungeon) {
-      const outerTex = makeProceduralTileTexture('#273b21', '#1f301a', '#364d2b', 'GRASS', this.maxAnisotropy, 11);
+      const outerTex = makeProceduralTileTexture('#4b6e39', '#39572b', '#638a47', 'GRASS', this.maxAnisotropy, 11);
       outerTex.repeat.set(36, 36);
       this.terrainTextures.push(outerTex);
       const outerMat = new THREE.MeshStandardMaterial({ map: outerTex, roughness: 0.96, metalness: 0.0 });
@@ -1102,7 +1114,11 @@ export class ThreeWorldRenderer {
       outerMesh.userData.disposeMat = true;
       this.mapGroup.add(outerMesh);
     } else {
-      const apronMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.99, metalness: 0.0 });
+      const apronMat = new THREE.MeshStandardMaterial({
+        color: biome.id === 'FROST_CAVERN' ? 0x0b121e : biome.id === 'EMBER_CORE' ? 0x160b10 : 0x0c1014,
+        roughness: 0.98,
+        metalness: 0.0,
+      });
       const apronGeo = new THREE.PlaneGeometry(140, 140);
       const apronMesh = new THREE.Mesh(apronGeo, apronMat);
       apronMesh.rotation.x = -Math.PI / 2;
@@ -1324,9 +1340,9 @@ export class ThreeWorldRenderer {
       const screeList = buckets.STONE.filter(({ c, r }) => (c * 23 + r * 41) % 6 === 0);
       if (screeList.length > 0) {
         const screeMat = new THREE.MeshStandardMaterial({
-          color: biome.id === 'FROST_CAVERN' ? 0x303f4d : biome.id === 'EMBER_CORE' ? 0x38231e : 0x383430,
-          roughness: 0.94,
-          metalness: 0.04,
+          color: biome.id === 'FROST_CAVERN' ? 0x4b5c6b : biome.id === 'EMBER_CORE' ? 0x573b34 : 0x544e48,
+          roughness: 0.92,
+          metalness: 0.05,
         });
         const pInst = new THREE.InstancedMesh(sharedCavernRockGeo, screeMat, screeList.length);
         pInst.receiveShadow = true;
@@ -1413,9 +1429,15 @@ export class ThreeWorldRenderer {
 
       const capGeo = new THREE.BoxGeometry(1.04, 0.14, 1.04);
       const capMat = new THREE.MeshStandardMaterial({
-        color: inDungeon ? 0x070708 : biome.wallTop,
-        roughness: 0.97,
-        metalness: 0.02,
+        color: inDungeon
+          ? biome.id === 'FROST_CAVERN'
+            ? 0x16212e
+            : biome.id === 'EMBER_CORE'
+            ? 0x241516
+            : 0x1c2022
+          : biome.wallTop,
+        roughness: 0.95,
+        metalness: 0.04,
       });
       const capInst = new THREE.InstancedMesh(capGeo, capMat, buckets.WALL.length);
       capInst.receiveShadow = true;
@@ -1513,8 +1535,8 @@ export class ThreeWorldRenderer {
       if (inDungeon && buckets.SOLID_VOID.length > 0) {
         const voidGeo = new THREE.BoxGeometry(1.02, 0.25, 1.02);
         const voidMat = new THREE.MeshStandardMaterial({
-          color: 0x050506,
-          roughness: 0.99,
+          color: biome.id === 'FROST_CAVERN' ? 0x111924 : biome.id === 'EMBER_CORE' ? 0x1a0e10 : 0x14171a,
+          roughness: 0.98,
           metalness: 0.0,
         });
         const voidInst = new THREE.InstancedMesh(voidGeo, voidMat, buckets.SOLID_VOID.length);
@@ -1940,18 +1962,19 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Place pooled warm point lights on nearest sconces / anvil / ladder
+    // Place pooled warm point lights on nearest sconces / anvil / ladder with smooth distance fade
     const lightSources: Array<{ x: number; z: number; dist: number; col: number; intensity: number }> = [];
     const camPx = this.camera.position.x;
     const camPz = this.camera.position.z - _camOffset.z;
     for (const p of props) {
-      if (p.type === 'SCONCE' || p.type === 'ANVIL' || p.type === 'LADDER_DOWN' || p.type === 'CHEST') {
+      if (p.type === 'SCONCE' || p.type === 'ANVIL' || p.type === 'LADDER_DOWN') {
         const lx = (p.x + p.w * 0.5) * UNIT_SCALE;
         const lz = (p.y + p.h * 0.5) * UNIT_SCALE;
         const dist = Math.hypot(lx - camPx, lz - camPz);
-        if (dist < 20) {
-          const col = p.type === 'LADDER_DOWN' ? 0xffc864 : p.type === 'ANVIL' ? 0xff6e24 : 0xff8f38;
-          const base = p.type === 'LADDER_DOWN' ? 2.8 : p.type === 'CHEST' ? 1.0 : p.type === 'ANVIL' ? 3.0 : 3.1;
+        if (dist < 22) {
+          const fade = dist <= 15 ? 1 : Math.max(0, 1 - (dist - 15) / 7);
+          const col = p.type === 'LADDER_DOWN' ? 0xffcf6e : p.type === 'ANVIL' ? 0xff7b2e : 0xff9a44;
+          const base = (p.type === 'LADDER_DOWN' ? 2.4 : p.type === 'ANVIL' ? 2.8 : 2.6) * fade;
           lightSources.push({ x: lx, z: lz, dist, col, intensity: base });
         }
       }
@@ -1962,9 +1985,9 @@ export class ThreeWorldRenderer {
       const src = lightSources[i];
       if (src) {
         pl.visible = true;
-        pl.position.set(src.x, 1.45, src.z);
+        pl.position.set(src.x, 1.85, src.z);
         pl.color.setHex(src.col);
-        pl.intensity = src.intensity * (1 + Math.sin(time * 9 + i * 2.1) * 0.08);
+        pl.intensity = src.intensity * (1 + Math.sin(time * 8.5 + i * 2.1) * 0.07);
       } else {
         pl.visible = false;
       }
@@ -2032,7 +2055,7 @@ export class ThreeWorldRenderer {
         }
       }
 
-      this.playerLight.position.set(x, 2.0, z);
+      this.playerLight.position.set(x, 2.75, z);
       return;
     }
 
@@ -2085,7 +2108,7 @@ export class ThreeWorldRenderer {
 
     // Hit flash rim
     rig.bladeMat.emissiveIntensity = state.playerFlashTimer > 0 ? 1.0 : state.swordTier >= 3 ? 0.45 : 0;
-    this.playerLight.position.set(x, 2.0, z);
+    this.playerLight.position.set(x, 2.75, z);
   }
 
   private syncEnemies(state: ThreeRenderState): void {
@@ -2739,8 +2762,8 @@ export class ThreeWorldRenderer {
     }
     this.camera.lookAt(_camLookTarget);
 
-    // Keep shadow frustum centered on player with strong diagonal Hades angle
-    this.keyLight.position.set(tx + 9, 17, tz + 6);
+    // Keep shadow frustum centered on player with strong diagonal Hades angle (opposite rimLight)
+    this.keyLight.position.set(tx - 10, 16, tz + 5);
     this.keyLight.target.position.set(tx, 0, tz);
     this.keyLight.target.updateMatrixWorld();
 

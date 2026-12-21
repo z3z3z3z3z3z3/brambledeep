@@ -1147,7 +1147,7 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
     }
     case 'TREE': {
       const treeH = 3.2 + ((p.id * 17) % 10) * 0.08;
-      const model = clonePropModel('pine_tree', treeH, { rotY: p.id * 1.1, tintHex: 0x76856e });
+      const model = clonePropModel('pine_tree', treeH, { rotY: p.id * 1.1, tintHex: 0xd8e2d2 });
       if (model) {
         const swayWrap = new THREE.Group();
         swayWrap.userData.sway = true;
@@ -1173,7 +1173,7 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
       break;
     }
     case 'BUSH': {
-      const model = clonePropModel('bush_berries', 0.9, { rotY: p.id * 1.3, tintHex: 0x7b8c72 });
+      const model = clonePropModel('bush_berries', 0.9, { rotY: p.id * 1.3, tintHex: 0xdce6d4 });
       if (model) {
         g.add(model);
         break;
@@ -1227,32 +1227,32 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
       break;
     }
     case 'CRATE': {
-      const model = clonePropModel('crate', 1.05, { rotY: p.id * 0.5, tintHex: 0x8f7d6e });
+      const model = clonePropModel('crate', 1.05, { rotY: p.id * 0.5, tintHex: 0xdfd4c7 });
       if (model) {
         g.add(model);
         break;
       }
-      const woodMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x805a39, roughness: 0.9, bumpScale: 0.06 });
-      const trimMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x47301b, roughness: 0.92, bumpScale: 0.05 });
+      const woodMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x996d46, roughness: 0.88, bumpScale: 0.06 });
+      const trimMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x5c3e24, roughness: 0.9, bumpScale: 0.05 });
       addPart(g, sharedBox, woodMat, 0, 0.33, 0, 0.66, 0.66, 0.66);
       addPart(g, sharedBox, trimMat, 0, 0.33, 0, 0.69, 0.11, 0.69);
       break;
     }
     case 'BARREL': {
-      const model = clonePropModel('barrel', 0.92, { rotY: p.id * 0.7, tintHex: 0x8c7b6e });
+      const model = clonePropModel('barrel', 0.92, { rotY: p.id * 0.7, tintHex: 0xdfd3c7 });
       if (model) {
         g.add(model);
         break;
       }
-      const woodMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x784e2b, roughness: 0.88, bumpScale: 0.06 });
-      const bandMat = matPbr(wTex.forgedSteel, { color: 0x353a42, roughness: 0.38, metalness: 0.88, bumpScale: 0.03 });
+      const woodMat = matPbr(wTex.mineTimber ?? wTex.woodGrain, { color: 0x8f5f37, roughness: 0.86, bumpScale: 0.06 });
+      const bandMat = matPbr(wTex.forgedSteel, { color: 0x454c56, roughness: 0.36, metalness: 0.88, bumpScale: 0.03 });
       addPart(g, sharedCyl, woodMat, 0, 0.35, 0, 0.31, 0.7, 0.31);
       addPart(g, sharedTorus, bandMat, 0, 0.5, 0, 0.31, 0.31, 0.12, Math.PI / 2, 0, 0);
       addPart(g, sharedTorus, bandMat, 0, 0.18, 0, 0.31, 0.31, 0.12, Math.PI / 2, 0, 0);
       break;
     }
     case 'BOULDER': {
-      const model = clonePropModel('rock_moss', 0.9, { rotY: p.id * 0.9, tintHex: 0x6c665f });
+      const model = clonePropModel('rock_moss', 0.9, { rotY: p.id * 0.9, tintHex: 0xc9c3ba });
       if (model) {
         g.add(model);
         break;
@@ -1285,7 +1285,7 @@ export function buildProp3D(p: WorldProp, plots: CropPlot[]): THREE.Group {
     }
     case 'CHEST':
     case 'CHEST_OPEN': {
-      const model = clonePropModel('chest_gold', 0.92, p.type === 'CHEST_OPEN' ? { tintHex: 0x6b6357 } : { tintHex: 0xb09f89 });
+      const model = clonePropModel('chest_gold', 0.92, p.type === 'CHEST_OPEN' ? { tintHex: 0xa69b8d } : { tintHex: 0xfff2e0 });
       if (model) {
         g.add(model);
         break;
