@@ -1,0 +1,336 @@
+export type GameMode = 'TITLE' | 'VILLAGE' | 'DUNGEON' | 'PAUSED' | 'GAME_OVER' | 'VICTORY';
+
+export type ActiveModal =
+  | null
+  | 'BLACKSMITH'
+  | 'GARDEN'
+  | 'ELEVATOR'
+  | 'LEVEL_UP'
+  | 'CONTROLS';
+
+export type BiomeId = 'MOSS_MINES' | 'FROST_CAVERN' | 'EMBER_CORE';
+
+export type ToolSlot = 0 | 1 | 2 | 3 | 4;
+// 0: Sword, 1: Bow, 2: Bomb, 3: Tonic, 4: Pickaxe
+
+export type TileType =
+  | 'VOID'
+  | 'FLOOR'
+  | 'FLOOR_ALT'
+  | 'WALL'
+  | 'WALL_TOP'
+  | 'GRASS'
+  | 'GRASS_ALT'
+  | 'DIRT_PATH'
+  | 'WATER'
+  | 'BRIDGE'
+  | 'GARDEN_SOIL'
+  | 'FLOOR_WOOD';
+
+export type PropType =
+  | 'CRATE'
+  | 'BARREL'
+  | 'ORE_COPPER'
+  | 'ORE_IRON'
+  | 'ORE_FROST'
+  | 'ORE_EMBER'
+  | 'ORE_GOLD'
+  | 'BOULDER'
+  | 'CHEST'
+  | 'CHEST_OPEN'
+  | 'LADDER_DOWN'
+  | 'LADDER_UP'
+  | 'SCONCE'
+  | 'TREE'
+  | 'BUSH'
+  | 'FLOWERS'
+  | 'COTTAGE'
+  | 'ANVIL'
+  | 'MINE_ENTRANCE'
+  | 'TRAINING_DUMMY'
+  | 'FENCE'
+  | 'WELL'
+  | 'SIGN'
+  | 'GARDEN_PLOT';
+
+export type EnemyKind =
+  | 'SLIME_GREEN'
+  | 'SLIME_FROST'
+  | 'SLIME_MAGMA'
+  | 'BAT'
+  | 'ROCK_CRAB'
+  | 'ARCHER'
+  | 'SHAMAN'
+  | 'BOSS_SLIME_KING'
+  | 'BOSS_FROST_WARDEN'
+  | 'BOSS_CINDER_COLOSSUS';
+
+export type CropId = 'SUNBERRY' | 'IRONROOT' | 'GLOWCAP';
+
+export interface CropPlot {
+  index: number;
+  cropId: CropId | null;
+  growth: number; // 0..1
+  ready: boolean;
+}
+
+export interface SaveData {
+  day: number;
+  gold: number;
+  oreCopper: number;
+  oreIron: number;
+  oreFrost: number;
+  oreEmber: number;
+  potions: number;
+  bombs: number;
+  swordTier: number;
+  armorTier: number;
+  bootsTier: number;
+  pickaxeTier: number;
+  level: number;
+  xp: number;
+  bestFloor: number;
+  totalKills: number;
+  unlockedCheckpoints: number[];
+  plots: CropPlot[];
+  buffAttackFloors: number;
+  buffSpeedFloors: number;
+  perks: string[];
+  bossesDefeated: string[];
+}
+
+export interface RoomRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  centerX: number;
+  centerY: number;
+  kind: 'START' | 'COMBAT' | 'TREASURE' | 'BOSS' | 'EXIT';
+  explored: boolean;
+}
+
+export interface WorldProp {
+  id: number;
+  type: PropType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  solid: boolean;
+  flashTimer: number;
+  shakeTimer: number;
+  plotIndex?: number;
+  label?: string;
+}
+
+export interface Enemy {
+  id: number;
+  kind: EnemyKind;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  speed: number;
+  xpValue: number;
+  goldValue: number;
+  state: 'IDLE' | 'CHASE' | 'TELEGRAPH' | 'ATTACK' | 'COOLDOWN' | 'STUNNED';
+  stateTimer: number;
+  attackAngle: number;
+  targetX: number;
+  targetY: number;
+  flashTimer: number;
+  animTime: number;
+  armored: boolean;
+  isBoss: boolean;
+  phase: number;
+  splitDone?: boolean;
+  hitIds: Set<number>;
+}
+
+export interface Projectile {
+  id: number;
+  fromPlayer: boolean;
+  kind: 'ARROW' | 'BONE' | 'FROST_SHARD' | 'FIRE_ORB' | 'SHOCKWAVE';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  pierce: number;
+  color: string;
+  hitIds: Set<number>;
+}
+
+export interface BombEntity {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  fuse: number;
+  maxFuse: number;
+  radius: number;
+  damage: number;
+}
+
+export interface HazardZone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  damage: number;
+  color: string;
+  triggered: boolean;
+}
+
+export interface LootDrop {
+  id: number;
+  kind: 'GOLD' | 'XP' | 'HEART' | 'POTION' | 'BOMB' | 'ORE_COPPER' | 'ORE_IRON' | 'ORE_FROST' | 'ORE_EMBER';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  value: number;
+  life: number;
+  bobOffset: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  kind: 'SQUARE' | 'RING' | 'SPARK' | 'LEAF';
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface SlashEffect {
+  x: number;
+  y: number;
+  angle: number;
+  arc: number;
+  range: number;
+  timer: number;
+  duration: number;
+  color: string;
+  coreColor: string;
+  comboStep: number;
+  spin?: boolean;
+}
+
+export interface Afterimage {
+  x: number;
+  y: number;
+  dir: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface PerkDef {
+  id: string;
+  name: string;
+  desc: string;
+  statHint: string;
+  accent: string;
+}
+
+export interface RunStats {
+  floor: number;
+  kills: number;
+  goldEarned: number;
+  oresEarned: number;
+  bossesSlain: number;
+  bestCombo: number;
+}
+
+export interface BossHudInfo {
+  kind: EnemyKind;
+  name: string;
+  hp: number;
+  maxHp: number;
+  phase: number;
+}
+
+export interface HudSnapshot {
+  mode: GameMode;
+  activeModal: ActiveModal;
+  hasSave: boolean;
+  muted: boolean;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  day: number;
+  gold: number;
+  oreCopper: number;
+  oreIron: number;
+  oreFrost: number;
+  oreEmber: number;
+  potions: number;
+  bombs: number;
+  selectedSlot: ToolSlot;
+  floor: number;
+  biomeName: string;
+  isBossFloor: boolean;
+  enemiesRemaining: number;
+  totalFloorEnemies: number;
+  ladderOpen: boolean;
+  spinCooldownPct: number;
+  dashCooldownPct: number;
+  interactPrompt: string | null;
+  toast: string | null;
+  boss: BossHudInfo | null;
+  weaponName: string;
+  swordTier: number;
+  armorTier: number;
+  bootsTier: number;
+  pickaxeTier: number;
+  bestFloor: number;
+  totalKills: number;
+  unlockedCheckpoints: number[];
+  plots: CropPlot[];
+  buffAttackFloors: number;
+  buffSpeedFloors: number;
+  perks: string[];
+  perkChoices: PerkDef[];
+  runStats: RunStats;
+  comboCount: number;
+}

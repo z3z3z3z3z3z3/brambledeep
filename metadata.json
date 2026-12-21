@@ -1,0 +1,6 @@
+{
+  "name": "Brambledeep",
+  "description": "A Stardew-inspired action RPG dungeon crawler combining a cozy village camp with fast-paced melee combat, procedural mines, loot, upgrades, and boss fights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
